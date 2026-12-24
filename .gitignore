@@ -1,0 +1,30 @@
+# Dataset Kaggle dan hasil olahan (unduh/buat ulang sendiri)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+*.zip
+
+# Berisi potongan data Kaggle; buat sendiri dengan scripts/build_app_data.py
+streamlit_app/data/
+
+# Model hasil training (bisa dibuat ulang)
+models/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Environment, rahasia, editor, OS
+venv/
+.venv/
+.env
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Draf pribadi
+docs/linkedin_post.md

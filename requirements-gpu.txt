@@ -1,0 +1,3 @@
+# Opsional, untuk komputer dengan GPU NVIDIA: pip install -r requirements-gpu.txt
+# LightGBM, XGBoost, dan CatBoost sudah memakai GPU tanpa berkas ini.
+cupy-cuda12x[ctk]==14.3.0

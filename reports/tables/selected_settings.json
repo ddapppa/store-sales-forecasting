@@ -1,0 +1,6 @@
+{
+  "Ridge": 100.0,
+  "LightGBM": 128,
+  "XGBoost": 121,
+  "CatBoost": 781
+}
