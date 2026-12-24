@@ -74,7 +74,7 @@ def model_params(name: str, extra: dict | None = None) -> dict:
     return {**DEFAULT_PARAMS[name], **(GPU_PARAMS.get(name, {}) if use_gpu() else {}), **(extra or {})}
 
 
-def _target(frame: pd.DataFrame) -> np.ndarray:
+def target(frame: pd.DataFrame) -> np.ndarray:
     return np.log1p(frame["sales"].to_numpy(dtype=float))
 
 
@@ -98,17 +98,17 @@ def _ridge(columns: list[str], alpha: float):
 def _fit(name: str, train: pd.DataFrame, columns: list[str], setting, params: dict,
          valid: pd.DataFrame | None = None):
     """Latih satu model. Bila `valid` diberikan, kembalikan juga RMSLE tiap putaran."""
-    x, y = train[columns], _target(train)
+    x, y, weight = train[columns], target(train), train["weight"]
     history: dict = {}
 
     if name == "Ridge":
-        return _ridge(columns, setting).fit(x, y), None
+        return _ridge(columns, setting).fit(x, y, chunkedridge__sample_weight=weight), None
 
     if name == "LightGBM":
-        train_set = lgb.Dataset(x, y, categorical_feature=_categorical(columns))
+        train_set = lgb.Dataset(x, y, weight=weight, categorical_feature=_categorical(columns))
         valid_sets, callbacks = [], []
         if valid is not None:
-            valid_sets = [lgb.Dataset(valid[columns], _target(valid), reference=train_set)]
+            valid_sets = [lgb.Dataset(valid[columns], target(valid), reference=train_set)]
             callbacks = [lgb.record_evaluation(history)]
         model = lgb.train(params, train_set, setting, valid_sets=valid_sets,
                           valid_names=["valid"] if valid_sets else None, callbacks=callbacks)
@@ -117,8 +117,9 @@ def _fit(name: str, train: pd.DataFrame, columns: list[str], setting, params: di
     if name == "XGBoost":
         evals = []
         if valid is not None:
-            evals = [(xgb.DMatrix(valid[columns], _target(valid), enable_categorical=True), "valid")]
-        model = xgb.train(params, xgb.DMatrix(x, y, enable_categorical=True), setting,
+            evals = [(xgb.DMatrix(valid[columns], target(valid), enable_categorical=True), "valid")]
+        train_set = xgb.QuantileDMatrix(x, y, weight=weight, enable_categorical=True)
+        model = xgb.train(params, train_set, setting,
                           evals=evals, evals_result=history, verbose_eval=False)
         return model, history["valid"]["rmse"] if history else None
 
@@ -126,8 +127,8 @@ def _fit(name: str, train: pd.DataFrame, columns: list[str], setting, params: di
         model = cb.CatBoostRegressor(iterations=setting, use_best_model=False, **params)
         eval_set = None
         if valid is not None:
-            eval_set = cb.Pool(valid[columns], _target(valid), cat_features=_categorical(columns))
-        model.fit(x, y, cat_features=_categorical(columns), eval_set=eval_set)
+            eval_set = cb.Pool(valid[columns], target(valid), cat_features=_categorical(columns))
+        model.fit(x, y, sample_weight=weight, cat_features=_categorical(columns), eval_set=eval_set)
         curve = model.get_evals_result()["validation"]["RMSE"] if valid is not None else None
         return model, curve
 
@@ -177,7 +178,7 @@ def cross_validate(name: str, folds: dict, max_rounds: int = 1000, params: dict 
             scores = {}
             for alpha in RIDGE_ALPHAS:
                 model, _ = _fit(name, train, columns, alpha, params)
-                error = np.clip(model.predict(valid[columns]), 0, None) - _target(valid)
+                error = np.clip(model.predict(valid[columns]), 0, None) - target(valid)
                 scores[alpha] = float(np.sqrt(np.mean(error**2)))
             curves[origin] = pd.Series(scores)
         else:

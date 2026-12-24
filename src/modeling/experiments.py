@@ -14,8 +14,11 @@ import pandas as pd
 
 from src import config
 from src.data import build_panel, load_raw_tables
-from src.features import FeatureBuilder
+from src.features import RECURRING_EFFECTS, FeatureBuilder
 from src.modeling import baselines, prophet_model
+from src.modeling.ensemble import (
+    ENSEMBLE, FAMILY_MODEL, combine, predict_family_models, train_and_predict, train_family_models,
+)
 from src.modeling.evaluate import rmsle
 from src.modeling.tabular_models import (
     TABULAR_MODELS, build_folds, cross_validate, predict, train_model,
@@ -23,7 +26,7 @@ from src.modeling.tabular_models import (
 
 BASELINES = ("Minggu lalu", "Rata-rata 4 minggu")
 MODELS = ("Prophet", *TABULAR_MODELS)
-MAX_ROUNDS = {"LightGBM": 600, "XGBoost": 300, "CatBoost": 800}
+MAX_ROUNDS = {"LightGBM": 800, "XGBoost": 800, "CatBoost": 1000, FAMILY_MODEL: 300}
 
 CV_PATH = config.TABLES_DIR / "cv_rmsle.csv"
 CURVES_DIR = config.TABLES_DIR / "cv_curves"
@@ -36,8 +39,13 @@ ABLATIONS = {
     "Tanpa hari raya": ("is_holiday", "is_additional", "is_event", "is_makeup_workday",
                         "days_to_holiday", "days_since_holiday", "is_local_holiday"),
     # Tanggal ikut dibuang: tanpa itu model masih bisa menebak gajian dari tanggal 15.
-    "Tanpa gajian": ("is_payday", "days_to_payday", "days_since_payday", "day_of_month"),
-    "Tanpa promosi": ("promo_mean_past_14", "promo_mean_plan", "promo_today"),
+    "Tanpa gajian": (
+        "is_payday", "days_to_payday", "days_since_payday", "day_of_month",
+        "last_week_days_since_payday",
+        *(name + suffix for name, _, _ in RECURRING_EFFECTS for suffix in ("", "_family", "_store")),
+    ),
+    "Tanpa promosi": ("promo_mean_past_14", "promo_mean_plan", "promo_today", "promo_yesterday",
+                      "promo_tomorrow", "promo_weekday_last", "promo_weekday_mean_4w", "promo_vs_usual"),
     "Tanpa transaksi": ("transactions_mean_28",),
     "Tanpa harga minyak": ("oil_vs_90d",),
 }
@@ -72,14 +80,18 @@ def _untrained_forecasts(builder: FeatureBuilder, origin) -> dict[str, np.ndarra
 
 def validate_model(builder: FeatureBuilder, name: str, force: bool = False) -> pd.DataFrame:
     """RMSLE satu model tabel untuk tiap pengaturan (baris) dan jendela validasi (kolom)."""
-    path = CURVES_DIR / f"{name.lower()}.csv"
+    path = CURVES_DIR / f"{name.lower().replace(' ', '_')}.csv"
     if path.exists() and not force:
         return pd.read_csv(path, index_col="setting")
     tables = []
     for origin in config.VALIDATION_ORIGINS:
         began = time.time()
-        table, _ = cross_validate(name, build_folds(builder, [origin]),
-                                  max_rounds=MAX_ROUNDS.get(name, 0))
+        folds = build_folds(builder, [origin])
+        if name == FAMILY_MODEL:
+            _, curve = train_family_models(folds[origin][0], MAX_ROUNDS[name], folds[origin][1])
+            table = pd.DataFrame({origin: curve}, index=pd.RangeIndex(1, len(curve) + 1, name="setting"))
+        else:
+            table, _ = cross_validate(name, folds, max_rounds=MAX_ROUNDS.get(name, 0))
         tables.append(table)
         print(f"{origin} {name}: {table.min().iloc[0]:.4f} ({time.time() - began:.0f} dtk)", flush=True)
     result = pd.concat(tables, axis=1)
@@ -112,6 +124,12 @@ def run_cross_validation(builder: FeatureBuilder, force: bool = False) -> tuple[
         settings[name] = best_setting(name, table)
         scores[name] = table.loc[settings[name]].to_dict()
 
+    settings[FAMILY_MODEL] = best_setting(FAMILY_MODEL, validate_model(builder, FAMILY_MODEL))
+    for origin in config.VALIDATION_ORIGINS:
+        train, valid = build_folds(builder, [origin])[origin]
+        prediction = train_and_predict(train, valid, settings)
+        scores.setdefault(ENSEMBLE, {})[origin] = rmsle(valid["sales"], prediction)
+
     windows = list(config.VALIDATION_ORIGINS)
     result = pd.DataFrame(scores).T.rename_axis("model")[windows]
     result.insert(0, "mean", result[windows].mean(axis=1))
@@ -123,8 +141,8 @@ def run_cross_validation(builder: FeatureBuilder, force: bool = False) -> tuple[
 
 
 def select_model(scores: pd.DataFrame) -> str:
-    """Model tabel dengan rata-rata RMSLE validasi terkecil. Holdout tidak ikut menentukan."""
-    return scores.loc[list(TABULAR_MODELS), "mean"].idxmin()
+    """Model dengan rata-rata RMSLE validasi terkecil. Holdout tidak ikut menentukan."""
+    return scores.loc[[*TABULAR_MODELS, ENSEMBLE], "mean"].idxmin()
 
 
 def run_ablation(builder: FeatureBuilder, rounds: int, name: str = "XGBoost",
@@ -170,7 +188,7 @@ def run_holiday_ablation(builder: FeatureBuilder, rounds: int, name: str = "XGBo
 
 def run_holdout(builder: FeatureBuilder, settings: dict, force: bool = False) -> pd.DataFrame:
     """
-    Ujian akhir: latih kelima model dari data sebelum holdout, prediksi 16 hari.
+    Ujian akhir: latih semua model dari data sebelum holdout, prediksi 16 hari.
     Dijalankan setelah model dipilih lewat validasi, bukan untuk memilih model.
     """
     if HOLDOUT_PATH.exists() and not force:
@@ -188,16 +206,21 @@ def run_holdout(builder: FeatureBuilder, settings: dict, force: bool = False) ->
         result[name] = predict(name, model, frame, columns)
         joblib.dump({"model": model, "columns": columns},
                     config.MODELS_DIR / f"{name.lower()}_holdout.joblib")
+    by_family, _ = train_family_models(training, settings[FAMILY_MODEL])
+    result[ENSEMBLE] = combine(result["XGBoost"], predict_family_models(by_family, frame))
     HOLDOUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     result.to_parquet(HOLDOUT_PATH, index=False)
     return result
 
 
-def forecast_future(builder: FeatureBuilder, name: str, setting) -> pd.DataFrame:
+def forecast_future(builder: FeatureBuilder, name: str, settings: dict) -> pd.DataFrame:
     """Latih model terpilih dengan seluruh data, lalu prediksi 16 hari setelahnya."""
     origin = builder.panel.dates[builder.panel.n_sales_days]
     frame = builder.build(origin)
-    model, columns = train_model(name, builder.build_training_set(origin), setting)
-    return frame[["date", "horizon", "store_nbr", "family"]].assign(
-        prediction=predict(name, model, frame, columns)
-    )
+    training = builder.build_training_set(origin)
+    if name == ENSEMBLE:
+        prediction = train_and_predict(training, frame, settings)
+    else:
+        model, columns = train_model(name, training, settings[name])
+        prediction = predict(name, model, frame, columns)
+    return frame[["date", "horizon", "store_nbr", "family"]].assign(prediction=prediction)

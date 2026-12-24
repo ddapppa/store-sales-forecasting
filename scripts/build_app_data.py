@@ -43,7 +43,7 @@ def main() -> None:
 
     scores, settings = run_cross_validation(builder)
     best = select_model(scores)
-    forecast_future(builder, best, settings[best]).to_parquet(
+    forecast_future(builder, best, settings).to_parquet(
         APP_DATA_DIR / "future_forecast.parquet", index=False
     )
     size = sum(path.stat().st_size for path in APP_DATA_DIR.iterdir()) / 1e6

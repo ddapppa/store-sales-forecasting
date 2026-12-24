@@ -24,13 +24,15 @@ class ChunkedRidge(RegressorMixin, BaseEstimator):
         self.alpha = alpha
         self.use_gpu = use_gpu
 
-    def fit(self, x, y):
+    def fit(self, x, y, sample_weight=None):
         xp = cupy if self.use_gpu and cupy is not None else np
         n_rows, n_features = x.shape
         gram = xp.zeros((n_features, n_features), dtype=xp.float64)
         cross = xp.zeros(n_features, dtype=xp.float64)
         x_sum = xp.zeros(n_features, dtype=xp.float64)
         y = np.asarray(y, dtype=np.float64)
+        weight = np.ones(n_rows) if sample_weight is None else np.asarray(sample_weight, np.float64)
+        total = float(weight.sum())
         if sparse.issparse(x):
             x = x.tocsr()
         for begin in range(0, n_rows, CHUNK_ROWS):
@@ -38,13 +40,14 @@ class ChunkedRidge(RegressorMixin, BaseEstimator):
             part = part.toarray() if sparse.issparse(part) else np.asarray(part)
             part = xp.asarray(part, dtype=xp.float64)
             target = xp.asarray(y[begin : begin + CHUNK_ROWS])
-            gram += part.T @ part
-            cross += part.T @ target
-            x_sum += part.sum(axis=0)
+            weighted = part * xp.asarray(weight[begin : begin + CHUNK_ROWS])[:, None]
+            gram += weighted.T @ part
+            cross += weighted.T @ target
+            x_sum += weighted.sum(axis=0)
         # Pusatkan data, supaya titik potong (intercept) tidak ikut ditahan.
-        x_mean, y_mean = x_sum / n_rows, float(y.mean())
-        gram -= n_rows * xp.outer(x_mean, x_mean)
-        cross -= n_rows * x_mean * y_mean
+        x_mean, y_mean = x_sum / total, float(y @ weight / total)
+        gram -= total * xp.outer(x_mean, x_mean)
+        cross -= total * x_mean * y_mean
         gram[xp.arange(n_features), xp.arange(n_features)] += self.alpha
         coefficients = xp.linalg.solve(gram, cross)
         intercept = y_mean - float(x_mean @ coefficients)

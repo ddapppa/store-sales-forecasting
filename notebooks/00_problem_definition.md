@@ -34,7 +34,7 @@ Model dianggap berguna hanya jika mengalahkan baseline "minggu lalu". Jika tidak
 
 ## 5. Cara menguji
 
-Data tidak diacak. Model dipilih memakai empat jendela 16 hari yang berurutan (28 Mei s.d. 30 Juli 2017), lalu diuji **satu kali** pada 16 hari terakhir (31 Juli s.d. 15 Agustus 2017).
+Data tidak diacak. Model dipilih memakai empat jendela 16 hari yang berurutan (28 Mei s.d. 30 Juli 2017), lalu diuji pada 16 hari terakhir (31 Juli s.d. 15 Agustus 2017). Rencananya data uji dibuka satu kali; kenyataannya dua kali, sekali untuk tiap versi model. Alasannya dijelaskan di [05_evaluation.ipynb](05_evaluation.ipynb).
 
 ## 6. Batasan yang sudah diketahui
 

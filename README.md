@@ -19,7 +19,7 @@
 
 ## Highlights
 
-- **34% less volume error than "repeat last week"** on an untouched 16-day test window (WAPE 13.7% vs. 20.7%), and 22% less than a stronger 4-week weekday average.
+- **36% less volume error than "repeat last week"** on a 16-day test window (WAPE 13.2% vs. 20.7%), and 25% less than a stronger 4-week weekday average.
 - **Paydays lift total sales by about 8%** for three days, peaking at **+17% the day after payday**, not on payday itself.
 - **Not every holiday triggers a shopping rush:** sales rise 11% *on* national holidays and 22% before Christmas, but fall about 4% in the three days before an ordinary holiday.
 - **Five models compared** on four time-ordered validation windows. Hand-built features mattered more than model complexity: plain Ridge regression beat Prophet.
@@ -66,36 +66,42 @@ Books, magazines, frozen foods and alcohol are among the seven families with no 
 Sales, promotions, holidays, transactions, oil price
         │
         ▼
-39 features, computed only from days BEFORE the forecast starts
+81 features, computed only from days BEFORE the forecast starts
 (+ calendar and promotion plan, which are known in advance)
         │
         ▼
-5 models + 2 baselines on 4 validation windows of 16 days (28 May - 30 Jul 2017)
+Training on the last 12 months; the weight of older data halves every 120 days
         │
         ▼
-XGBoost selected ─► one final test on 31 Jul - 15 Aug 2017
+5 models, 1 combination and 2 baselines on 4 validation windows of 16 days (28 May - 30 Jul 2017)
+        │
+        ▼
+Combined XGBoost selected ─► final test on 31 Jul - 15 Aug 2017
 ```
 
 | Model | Validation RMSLE | Test RMSLE | Test WAPE | Test bias |
 |---|---|---|---|---|
-| **XGBoost (selected)** | **0.3888** | 0.4119 | 13.7% | -0.5% |
-| LightGBM | 0.3892 | 0.4137 | 13.6% | +0.0% |
-| CatBoost | 0.3942 | **0.4004** | 14.3% | +2.0% |
-| Ridge regression | 0.4161 | 0.4753 | 18.8% | -3.7% |
+| **Combined XGBoost (selected)** | **0.3785** | **0.3910** | **13.2%** | +0.9% |
+| LightGBM | 0.3802 | 0.3970 | 14.0% | +1.6% |
+| XGBoost | 0.3808 | 0.4027 | 13.9% | +1.2% |
+| CatBoost | 0.3907 | 0.3939 | 14.0% | +1.8% |
+| Ridge regression | 0.4114 | 0.4709 | 17.7% | -3.6% |
 | Prophet | 0.4404 | 0.4964 | 16.1% | -1.6% |
 | Baseline: 4-week weekday average | 0.4517 | 0.5311 | 17.6% | +0.6% |
 | Baseline: repeat last week | 0.5230 | 0.6170 | 20.7% | +0.4% |
 
 *RMSLE* measures relative error, so small and large categories both count. *WAPE* is total absolute error divided by total sales.
 
-- **CatBoost scored a better test RMSLE than the selected model.** I kept XGBoost because the choice was made on validation data; switching after seeing the test result would make the test meaningless. The three tree models are close enough that their order can change between periods.
-- The model beats the 4-week average in **32 of 33** product families. The largest are also among the most accurate: Grocery I (30% of sales) 11.5% WAPE, Produce (15%) 8.7%.
-- Error grows only slightly with distance: about 0.40 RMSLE in the first week and 0.43 in the last days.
+- **Combined XGBoost** averages two models: one trained on all families, and one small model per family. They make different mistakes, so the average beats both.
+- **What improved the first version** (validation RMSLE 0.3888, test 0.4119): training up to the last days before the forecast instead of stopping 16 days earlier, giving recent data more weight, and adding features on past paydays, daily lags and promotion changes. RMSLE fell for every feature-based model. The test WAPE of XGBoost and LightGBM alone rose slightly (0.2-0.3 points); the combination improved on both metrics.
+- **The test window was opened twice**, once per version. Every choice was made on validation data, but the idea of working on paydays came partly from the first test, so the final result may be slightly optimistic. The first results are kept in [`holdout_scores_first_version.csv`](reports/tables/holdout_scores_first_version.csv).
+- The model beats the 4-week average in **32 of 33** product families. The largest are also among the most accurate: Grocery I (30% of sales) 10.3% WAPE, Produce (15%) 8.3%.
+- Error grows only slightly with distance: about 0.38 RMSLE in the first week and 0.41 in the last days.
 - **Promotions are the most useful extra information.** Oil price adds almost nothing over a 16-day horizon.
 
 ## 5. What nearly went wrong
 
-**1. "Holiday" learned as "closed".** New Year's Day is a national holiday on which almost every store is closed. Trained on it, the model concluded that holidays mean near-zero sales and forecast the November 2016 holidays about 80% too low. The four validation windows contained no national holiday, so they could not reveal it; an extra test on five holiday windows did. The fix was made before the test window was opened.
+**1. "Holiday" learned as "closed".** New Year's Day is a national holiday on which almost every store is closed. Trained on it, the model concluded that holidays mean near-zero sales and forecast the November 2016 holidays about 80% too low. The four validation windows contained no national holiday, so they could not reveal it; an extra test on five holiday windows did. The fix was made before the test window was opened, and holiday features now help in all five holiday windows.
 
 **2. Growth that was not growth.** Several families, such as Produce, were barely recorded until mid-2015 and then jumped a thousandfold. Prophet read this as a yearly pattern and forecast Produce almost 8 times too high. Each family now starts when its recording becomes stable.
 
@@ -105,8 +111,8 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 
 ## 6. Limitations
 
-- One 16-day test window in August. Accuracy in December may differ.
-- **The model still underestimates paydays:** forecasts were 10-12% too low from 31 July to 2 August, and 12-15% too high on the weekend after the 11 August holiday.
+- One 16-day test window in August, opened twice (see section 4). Accuracy in December may differ.
+- **The model still underestimates paydays:** forecasts were 5-11% too low from 31 July to 2 August, and 11-14% too high on the weekend after the 11 August holiday.
 - Promotion plans are assumed to be known 16 days ahead.
 - Rarely sold families (books, home appliances, baby care) are not forecast reliably at daily level.
 - The effects are associations after adjustment, not proof of cause. They should not be transferred to Indonesia without local data.
@@ -121,7 +127,7 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 │   ├── features.py           # Leakage-safe features and training sets
 │   ├── effects.py            # Payday and holiday effect estimates
 │   ├── plots.py
-│   └── modeling/             # Baselines, five models, metrics, experiments
+│   └── modeling/             # Baselines, five models, combined model, metrics, experiments
 ├── streamlit_app/        # Interactive demo
 ├── scripts/              # Rerun experiments, build demo data and README figures
 ├── tests/                # Leakage, calendar, metric and model tests on synthetic data
@@ -148,7 +154,7 @@ python scripts/build_app_data.py
 streamlit run streamlit_app/app.py
 ```
 
-To rerun every experiment: `python scripts/run_experiments.py`. Ridge, LightGBM, XGBoost and CatBoost use an NVIDIA GPU automatically when one is available and fall back to the CPU otherwise (Prophet is CPU only). Set `STORE_SALES_DEVICE=cpu` to force the CPU. On the RTX 3060 used here, CatBoost training dropped from about 300 to 29 seconds per validation window.
+To rerun every experiment: `python scripts/run_experiments.py`. Ridge, LightGBM, XGBoost and CatBoost use an NVIDIA GPU automatically when one is available and fall back to the CPU otherwise (Prophet is CPU only). Set `STORE_SALES_DEVICE=cpu` to force the CPU. In an early comparison on an RTX 3060, CatBoost training dropped from about 300 to 29 seconds per validation window.
 
 ## 9. Tech stack
 

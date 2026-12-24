@@ -59,10 +59,11 @@ def forecast(holdout: pd.DataFrame, best: str) -> plt.Figure:
     shown = total[total.index >= daily.index[0] - pd.Timedelta(days=42)]
     ax.plot(shown.index, shown, color=INK, label="Actual")
     ax.plot(daily.index, daily["Minggu lalu"], color=ORANGE, lw=1.6, label="Repeat last week")
-    ax.plot(daily.index, daily[best], color=BLUE, lw=2.4, label=f"{best} forecast")
+    name = best.replace("Gabungan", "Combined")
+    ax.plot(daily.index, daily[best], color=BLUE, lw=2.4, label=f"{name} forecast")
     ax.axvline(daily.index[0] - pd.Timedelta(hours=12), color=MUTED, lw=1)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 1e6:.1f}M"))
-    ax.set(title="Total sales: 16-day forecast on the untouched test window", ylabel="Units sold")
+    ax.set(title="Total sales: 16-day forecast on the test window", ylabel="Units sold")
     ax.legend(ncols=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
     return fig
 

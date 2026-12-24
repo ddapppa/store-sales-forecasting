@@ -25,7 +25,18 @@ CALENDAR_FEATURES = [
     "is_makeup_workday", "days_to_holiday", "days_since_holiday", "is_payday",
     "days_to_payday", "days_since_payday",
 ]
-ID_COLUMNS = ["origin", "date", "horizon", "sales"]
+ID_COLUMNS = ["origin", "date", "horizon", "sales", "weight"]
+
+# Data latih: origin tiap 5 hari selama setahun terakhir, ditambah origin yang sangat
+# baru. Bobot data berkurang separuh setiap 120 hari, supaya pola terbaru lebih berpengaruh.
+TRAINING_ORIGINS, TRAINING_STEP = 73, 5
+RECENT_OFFSETS = (3, 6, 9, 12, 15)
+WEIGHT_HALF_LIFE_DAYS = 120
+RECENT_LAGS = range(1, 15)
+GROUP_WINDOWS = (7, 28)
+# (nama, jenis kejadian, jumlah kejadian terakhir yang dirata-rata)
+RECURRING_EFFECTS = (("payday_effect_6", "payday", 6), ("payday_effect_12", "payday", 12),
+                     ("month_day_effect_3", "month_day", 3), ("month_day_effect_12", "month_day", 12))
 
 
 def _nanmean(values: np.ndarray, axis: int) -> np.ndarray:
@@ -33,6 +44,19 @@ def _nanmean(values: np.ndarray, axis: int) -> np.ndarray:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         return np.nanmean(values, axis=axis)
+
+
+def _group_mean(values: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """Rata-rata per kelompok (misalnya per kategori) untuk tiap hari."""
+    return np.stack([_nanmean(values[groups == g], axis=0) for g in range(groups.max() + 1)])
+
+
+def _deviation_from_usual(log_sales: np.ndarray, weeks: int = 8) -> np.ndarray:
+    """Selisih penjualan tiap hari dari rata-rata hari bernama sama di 8 minggu sebelumnya."""
+    past = np.full((weeks, *log_sales.shape), np.nan, dtype=np.float32)
+    for week in range(1, weeks + 1):
+        past[week - 1, :, 7 * week :] = log_sales[:, : -7 * week]
+    return (log_sales - _nanmean(past, axis=0)).astype(np.float32)
 
 
 @dataclass
@@ -68,6 +92,20 @@ class FeatureBuilder:
         )
         self.static = static[CATEGORICAL_FEATURES].apply(lambda column: column.astype("category"))
 
+        recorded = self.log_sales[:, : panel.n_sales_days]
+        self.log_promo = np.log1p(panel.promo).astype(np.float32)
+        self.family_code = pd.factorize(panel.series["family"])[0]
+        self.store_code = pd.factorize(panel.series["store_nbr"])[0]
+        self.family_sales = _group_mean(recorded, self.family_code)
+        self.store_sales = _group_mean(recorded, self.store_code)
+        self.deviation = _deviation_from_usual(recorded)
+        self.family_deviation = _group_mean(self.deviation, self.family_code)
+        self.store_deviation = _group_mean(self.deviation, self.store_code)
+        self.event_position = {
+            "payday": self.calendar["days_since_payday"].to_numpy(),
+            "month_day": self.calendar["day_of_month"].to_numpy(),
+        }
+
     def build(self, origin, horizon: int = config.HORIZON) -> pd.DataFrame:
         """Satu baris per toko x kategori x hari. Kolom sales NaN bila belum terjadi."""
         panel, start = self.panel, self.panel.position(origin)
@@ -92,7 +130,19 @@ class FeatureBuilder:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             features["sales_std_28"] = np.nanstd(history[:, -28:], axis=1)
+            features["sales_median_28"] = np.nanmedian(history[:, -28:], axis=1)
         features["zero_share_28"] = (history[:, -28:] == 0).mean(axis=1)
+        for lag in RECENT_LAGS:
+            features[f"sales_lag_{lag}"] = history[:, -lag]
+        for window in GROUP_WINDOWS:
+            days = slice(start - window, start)
+            features[f"family_mean_{window}"] = _nanmean(self.family_sales[:, days], 1)[self.family_code]
+            features[f"store_mean_{window}"] = _nanmean(self.store_sales[:, days], 1)[self.store_code]
+        features["deviation_mean_7"] = _nanmean(self.deviation[:, start - 7 : start], axis=1)
+        sold = history[:, -60:] > 0
+        features["days_since_sale"] = np.where(
+            sold.any(axis=1), np.argmax(sold[:, ::-1], axis=1), 60
+        )
 
         promo_past = self.panel.promo[:, :start]
         promo_plan = self.panel.promo[:, start : start + horizon]
@@ -127,7 +177,30 @@ class FeatureBuilder:
             history[:, max(year_ago - 3, 0) : year_ago + 4], axis=1
         )
 
-        frame["promo_today"] = np.log1p(panel.promo[:, target])
+        frame["weekday_2w_ago"] = history[:, latest_same_weekday - 7]
+        frame["weekday_3w_ago"] = history[:, latest_same_weekday - 14]
+
+        # Seberapa berbeda penjualan pada posisi gajian (atau tanggal) yang sama sebelumnya?
+        for name, event, count in RECURRING_EFFECTS:
+            position = self.event_position[event]
+            days = np.flatnonzero(position[:start] == position[target])[-count:]
+            frame[name] = _nanmean(self.deviation[:, days], axis=1)
+            frame[f"{name}_family"] = _nanmean(self.family_deviation[:, days], 1)[self.family_code]
+            frame[f"{name}_store"] = _nanmean(self.store_deviation[:, days], 1)[self.store_code]
+        frame["family_effect_year_ago"] = _nanmean(
+            self.family_deviation[:, max(year_ago - 1, 0) : year_ago + 2], axis=1
+        )[self.family_code]
+        # Apakah hari pembanding di minggu lalu juga dekat gajian?
+        frame["last_week_days_since_payday"] = self.event_position["payday"][latest_same_weekday]
+
+        frame["promo_today"] = self.log_promo[:, target]
+        frame["promo_yesterday"] = self.log_promo[:, target - 1]
+        frame["promo_tomorrow"] = self.log_promo[:, min(target + 1, start + config.HORIZON - 1)]
+        frame["promo_weekday_last"] = self.log_promo[:, latest_same_weekday]
+        frame["promo_weekday_mean_4w"] = self.log_promo[
+            :, latest_same_weekday - 7 * np.arange(4)
+        ].mean(axis=1)
+        frame["promo_vs_usual"] = frame["promo_today"] - frame["promo_weekday_mean_4w"]
         frame["is_local_holiday"] = self.local_holiday[:, target]
         for column in CALENDAR_FEATURES:
             frame[column] = self.calendar[column].iat[target]
@@ -135,20 +208,26 @@ class FeatureBuilder:
         frame["origin"] = panel.dates[start]
         frame["date"] = panel.dates[target]
         frame["sales"] = panel.sales[:, target] if target < panel.n_sales_days else np.nan
-        return frame
+        # float32 menghemat separuh memori tanpa mengubah hasil secara berarti.
+        wide = frame.select_dtypes("float64").columns.difference(["sales"])
+        return frame.astype({column: np.float32 for column in wide})
 
-    def build_training_set(self, origin, n_origins: int = 50, step: int = 6) -> pd.DataFrame:
+    def build_training_set(self, origin, n_origins: int = TRAINING_ORIGINS,
+                           step: int = TRAINING_STEP) -> pd.DataFrame:
         """
         Data latih untuk memprediksi mulai `origin`: tiru situasi prakiraan di banyak
-        origin yang lebih lama. Origin terbaru = origin - HORIZON, sehingga hari target
-        terakhirnya tepat sehari sebelum `origin`.
+        origin yang lebih lama. Origin yang kurang dari 16 hari sebelumnya ikut dipakai,
+        tetapi hanya hari target yang sudah lewat, sehingga tidak ada kebocoran.
         """
-        latest = pd.Timestamp(origin) - pd.Timedelta(days=config.HORIZON)
-        candidates = [latest - pd.Timedelta(days=step * i) for i in range(n_origins)]
+        origin = pd.Timestamp(origin)
+        offsets = [config.HORIZON + step * i for i in range(n_origins)] + list(RECENT_OFFSETS)
+        candidates = [origin - pd.Timedelta(days=offset) for offset in offsets]
         valid = [day for day in candidates if self.panel.position(day) >= MIN_HISTORY_DAYS]
         if not valid:
             raise ValueError(f"Tidak ada cukup riwayat sebelum {origin} untuk data latih.")
-        rows = pd.concat([self.build(day) for day in valid], ignore_index=True)
+        frames = (self.build(day) for day in valid)
+        rows = pd.concat([frame[frame["date"] < origin] for frame in frames], ignore_index=True)
+        rows["weight"] = np.float32(0.5) ** ((origin - rows["origin"]).dt.days / WEIGHT_HALF_LIFE_DAYS)
         in_earthquake = rows["date"].between(config.EARTHQUAKE_START, config.EARTHQUAKE_END)
         # Hampir semua toko tutup pada 1 Januari. Bila ikut dilatih, model menyimpulkan
         # "hari libur = penjualan nol" dan prediksi hari libur lain menjadi terlalu rendah.

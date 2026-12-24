@@ -20,9 +20,15 @@ Saat fitur hari raya dibuang, hasil validasi malah membaik. Kesimpulan cepatnya:
 
 Saat diuji pada jendela yang memuat hari raya, terungkap masalah yang lebih besar: penjualan hari libur diprediksi sekitar 80% terlalu rendah. Model belajar dari 1 Januari, saat hampir semua toko tutup, lalu menganggap hari libur berarti penjualan nol. Kesalahan ini diperbaiki sebelum data uji dibuka.
 
-### Tidak mengganti model setelah melihat jawaban ujian
+### Jujur soal data uji yang dibuka dua kali
 
-XGBoost terpilih dari validasi. Pada data uji, CatBoost ternyata lebih baik menurut RMSLE (0,400 berbanding 0,412). Saya tetap melaporkan XGBoost sebagai model terpilih. Data uji hanya berguna jika tidak ikut menentukan pilihan.
+Versi pertama terpilih dari validasi, lalu diuji: XGBoost dengan RMSLE 0,412. Pada ujian itu CatBoost ternyata sedikit lebih baik, tetapi pilihannya tidak saya ganti, karena data uji hanya berguna jika tidak ikut menentukan pilihan.
+
+Setelah itu data latih dan fiturnya saya perbaiki, dengan semua pilihan dibuat dari validasi. Versi kedua diuji sekali lagi: RMSLE 0,391. Karena data uji sudah pernah dilihat, hasil kedua mungkin sedikit terlalu optimistis. Kedua hasilnya saya laporkan.
+
+### Data terbaru lebih penting daripada model baru
+
+Versi pertama berhenti belajar 16 hari sebelum prediksi dimulai. Dengan memakai data sampai hari terakhir dan memberi bobot lebih besar pada data baru, kesalahan validasi turun lebih banyak daripada saat menambah model lain.
 
 ### Curiga pada angka yang terlalu bagus
 
@@ -34,8 +40,8 @@ Penjualan minuman keras menjelang libur sempat tampak naik 95%. Setelah diperiks
 |---|---|
 | Tebakan "sama seperti minggu lalu" | 20,7% |
 | Rata-rata 4 minggu | 17,6% |
-| **XGBoost** | **13,7%** |
+| **Gabungan dua XGBoost** | **13,2%** |
 
 ## 5. Yang belum selesai
 
-Model masih 10-12% terlalu rendah pada periode gajian akhir Juli, dan ujiannya baru satu jendela di bulan Agustus. Langkah berikutnya yang paling berharga adalah menguji di bulan Desember dan memperbaiki prediksi di sekitar hari gajian.
+Model masih 5-11% terlalu rendah pada periode gajian akhir Juli, dan ujiannya baru satu jendela di bulan Agustus. Langkah berikutnya yang paling berharga adalah menguji di bulan Desember dan memperbaiki prediksi di sekitar hari gajian.

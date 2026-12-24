@@ -17,8 +17,8 @@ BLUE, ORANGE, RED, NEUTRAL = "#257de0", "#f47230", "#ec4647", "#c4c4c4"
 ACTUAL = "#7b838f"  # terbaca di mode terang maupun gelap
 ALL = "Semua"
 NAIVE = "Minggu lalu"
-MODELS = ("Prophet", "Ridge", "LightGBM", "XGBoost", "CatBoost")
-TREE_AND_LINEAR = MODELS[1:]
+MODELS = ("Prophet", "Ridge", "LightGBM", "XGBoost", "CatBoost", "Gabungan XGBoost")
+SELECTABLE = MODELS[1:]
 
 
 @st.cache_data
@@ -175,7 +175,8 @@ def models_tab(data: dict[str, pd.DataFrame], best: str) -> None:
                         "WAPE": lambda value: percent(value, signed=False), "Bias": percent}),
         width="stretch",
     )
-    st.caption(f"{best} dipilih dari hasil validasi, sebelum data uji dibuka.")
+    st.caption(f"{best} dipilih dari hasil validasi, bukan dari data uji. Gabungan XGBoost adalah "
+               "rata-rata dua model: satu untuk semua kategori dan satu khusus per kategori.")
 
 
 def main() -> None:
@@ -186,7 +187,7 @@ def main() -> None:
         st.error("Data demo belum ada. Jalankan dulu: python scripts/build_app_data.py")
         st.stop()
     data = load_data()
-    best = data["cv"].loc[list(TREE_AND_LINEAR), "mean"].idxmin()
+    best = data["cv"].loc[list(SELECTABLE), "mean"].idxmin()
     forecast, effects, models = st.tabs(["Prakiraan", "Efek hari raya dan gajian", "Perbandingan model"])
     with forecast:
         forecast_tab(data, best)

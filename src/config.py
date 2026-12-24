@@ -21,7 +21,7 @@ RANDOM_SEED = 42
 HORIZON = 16
 
 # Hari pertama tiap jendela uji. Holdout (2017-07-31 s.d. 2017-08-15) adalah 16
-# hari terakhir data berlabel dan hanya dipakai SEKALI, setelah model dipilih.
+# hari terakhir data berlabel, dipakai setelah model dipilih dan tidak ikut memilih.
 HOLDOUT_ORIGIN = "2017-07-31"
 VALIDATION_ORIGINS = ("2017-05-28", "2017-06-13", "2017-06-29", "2017-07-15")
 

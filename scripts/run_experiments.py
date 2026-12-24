@@ -12,9 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.modeling import experiments
+from src.modeling.ensemble import FAMILY_MODEL
 from src.modeling.tabular_models import TABULAR_MODELS, use_gpu
 
-PARTS = (*TABULAR_MODELS, "ablation")
+PARTS = (*TABULAR_MODELS, FAMILY_MODEL, "ablation")
 
 
 def main() -> None:

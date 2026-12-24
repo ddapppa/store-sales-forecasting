@@ -1,6 +1,7 @@
 {
-  "Ridge": 100.0,
-  "LightGBM": 128,
-  "XGBoost": 121,
-  "CatBoost": 781
+  "Ridge": 1000.0,
+  "LightGBM": 600,
+  "XGBoost": 531,
+  "CatBoost": 1000,
+  "XGBoost per kategori": 105
 }
