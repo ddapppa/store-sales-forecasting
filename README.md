@@ -5,15 +5,17 @@
 **How much do paydays and holidays really lift supermarket sales, and can a model beat "same as last week"? Five models, leakage-safe features and a Streamlit demo.**
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![XGBoost](https://img.shields.io/badge/XGBoost-3.2-EB5E28)
 ![LightGBM](https://img.shields.io/badge/LightGBM-4.6-2E7D32)
-![CatBoost](https://img.shields.io/badge/CatBoost-1.2-FFCC00)
-![Prophet](https://img.shields.io/badge/Prophet-1.6-3B5998)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.14-EE4C2C?logo=pytorch&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-demo-FF4B4B?logo=streamlit&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Daffa%20Nayottama-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/daffanayottama/)
 
-<img src="reports/figures/readme_forecast.png" alt="Actual sales, combined model forecast and repeat-last-week baseline on the 16-day test window" width="90%">
+</div>
 
+<div align="center">
+<img src="reports/figures/demo.gif" alt="Demo: 16-day forecast for all stores, then one store and one product family, payday and holiday effects, and the model comparison" width="90%">
+<br><sub>Local Streamlit demo (interface in Indonesian): 16-day forecast per store and product family → payday and holiday effects → model comparison.</sub>
 </div>
 
 ---
@@ -21,7 +23,7 @@
 ## Highlights
 
 - **38% less volume error than "repeat last week"** on a 16-day test window (WAPE 12.9% vs. 20.7%), and 27% less than a stronger 4-week weekday average.
-- **Paydays lift total sales by about 8%** for three days, peaking at **+17% the day after payday**, not on payday itself.
+- **Paydays lift total sales by about 8%** for three days. Shopping peaks the day *after* payday (**+17%** compared with ten days after payday), not on payday itself.
 - **Not every holiday triggers a shopping rush:** sales rise 11% *on* national holidays and 22% before Christmas, but fall about 4% in the three days before an ordinary holiday.
 - **Five models compared** on four time-ordered validation windows. LightGBM and XGBoost tie for first place; the final forecast averages LightGBM with a small neural network that is just as accurate but learns in a different way.
 - **Hand-built features mattered more than model complexity:** plain Ridge regression comes within 3% of LightGBM and is 12% better than Prophet (validation error).
@@ -43,7 +45,7 @@ Three questions:
 
 [Store Sales - Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting/data) (Kaggle): 3,000,888 daily records, 54 stores, 33 product families, January 2013 to August 2017, plus holidays, promotions, transactions and oil prices. The data is **not** included in this repository.
 
-## 3. How much do paydays and holidays matter?
+## 3. How Much Do Paydays and Holidays Matter?
 
 Raw averages are misleading because holidays can fall on weekends or during promotions. The effects are therefore estimated with a regression that controls for weekday, month, promotions, special events and the April 2016 earthquake.
 
@@ -62,7 +64,7 @@ The most affected product families (only effects that remain significant after c
 
 Books, magazines, frozen foods and alcohol are among the seven families with no reliable payday effect.
 
-## 4. Forecasting results
+## 4. Forecasting Results
 
 ```
 Sales, promotions, holidays, transactions, oil price
@@ -96,6 +98,8 @@ Combined model selected ─► final test on 31 Jul - 15 Aug 2017
 
 *RMSLE* measures relative error, so small and large categories both count. *WAPE* is total absolute error divided by total sales.
 
+<p align="center"><img src="reports/figures/readme_forecast.png" alt="Actual sales, combined model forecast and repeat-last-week baseline on the 16-day test window" width="90%"></p>
+
 The **combined model** is the average of two forecasts that are equally accurate on their own but learn in different ways:
 
 - **LightGBM** forecasts every store-category pair separately. Two of its features are the forecast of a very simple linear model: recent sales level plus weekday, payday, holiday and promotion effects. LightGBM only has to learn where that simple forecast goes wrong.
@@ -105,7 +109,7 @@ Their errors fall in different places and partly cancel out, so the average beat
 
 Two of these ideas come from people working on the same competition: training a network on whole store-days with a separate chance-of-sale output is from [Rouaa Naim's notebook](https://www.kaggle.com/code/rouaanaim/store-sales-neural-demand-forecasts), and adding a linear model per category is from [Marvin O's notebook](https://www.kaggle.com/code/marvinoka4/backtesting-store-sales-one-holdout-is-not-enough). Only the ideas were used; no code was copied.
 
-### Four versions
+### Four Versions
 
 | Version | Selected model | Validation RMSLE | Test RMSLE | Test WAPE | What changed |
 |---|---|---|---|---|---|
@@ -114,21 +118,21 @@ Two of these ideas come from people working on the same competition: training a 
 | 3 | Average of three models | 0.3756 | 0.3881 | 13.4% | Extra features for one XGBoost model per category, plus a LightGBM model that forecasts day by day |
 | 4 | LightGBM + neural network | 0.3729 | 0.3865 | 12.9% | Closed stores and a corrupted promotion plan repaired, linear forecast as a feature, neural network; two older models removed |
 
-Version 4 improves RMSLE, WAPE and bias on the test window, although the RMSLE gain is small (0.3881 to 0.3865). Total bias falls from +2.9% to +0.4%. Two results are worth knowing: the payday forecast for 31 July to 2 August got slightly worse (see section 6), and LightGBM alone has a slightly lower test WAPE (12.6%). The combined model was still kept, because the rule was fixed in advance: lowest validation RMSLE.
+Version 4 improves RMSLE, WAPE and bias on the test window, although the RMSLE gain is small (0.3881 to 0.3865). Total bias falls from +2.9% to +0.4%. Two results are worth knowing: the payday forecast for 31 July to 2 August got slightly worse (see section 7), and LightGBM alone has a slightly lower test WAPE (12.6%). The combined model was still kept, because the rule was fixed in advance: lowest validation RMSLE.
 
 **The test window was opened four times**, once per version. Every choice was made on validation data, but the idea of working on paydays came partly from the first test, so the final result may be slightly optimistic. Earlier results are kept in `reports/tables/` ([first](reports/tables/holdout_scores_first_version.csv), [second](reports/tables/holdout_scores_second_version.csv), [third](reports/tables/holdout_scores_third_version.csv)).
 
-### How much lower could the error go?
+### How Much Lower Could the Error Go?
 
 Daily sales of one category in one store are partly random. As a thought experiment, the test forecast was corrected with the *true* average of every category per day, every store per day and every store-category pair: 3,174 numbers that no forecast could know. RMSLE still only falls from 0.39 to 0.33. What remains is the day-to-day variation of single store-category pairs, which this data barely explains.
 
-### Other findings
+### Other Findings
 
 - The model beats the 4-week average in **31 of 33** product families; the other two make up less than 0.1% of sales. The largest are also among the most accurate: Grocery I (30% of sales) 10.1% WAPE, Produce (15%) 8.0%.
 - Error grows only slightly with distance: about 0.37 RMSLE in the first week and 0.40 in the last three days.
 - **Promotions are the most useful extra information,** followed by paydays. Oil price and transaction counts add nothing over a 16-day horizon.
 
-## 5. What nearly went wrong
+## 5. What Nearly Went Wrong
 
 **1. "Holiday" learned as "closed".** New Year's Day is a national holiday on which almost every store is closed. Trained on it, the model concluded that holidays mean near-zero sales and forecast the November 2016 holidays about 80% too low. The four validation windows contained no national holiday, so they could not reveal it; an extra test on five holiday windows did. The fix was made before the test window was opened, and holiday features now help in all five holiday windows.
 
@@ -144,7 +148,17 @@ Daily sales of one category in one store are partly random. As a thought experim
 
 Leakage is also tested directly: replacing all future sales, transactions and oil prices with nonsense must leave every feature unchanged ([`tests/test_pipeline.py`](tests/test_pipeline.py)).
 
-## 6. Limitations
+## 6. Demo App
+
+The Streamlit app (interface in Indonesian) has three pages:
+
+- **Forecast:** pick a store, a product family and a period. On the test window, the forecast is shown next to what really happened and next to "repeat last week"; for 16-31 August 2017 it is a pure forecast. Daily numbers can be downloaded as CSV.
+- **Payday and holiday effects:** the effect on every product family, with families shown in grey when the evidence is too weak.
+- **Model comparison:** validation and test scores of all models.
+
+The app runs locally only, because its data is built from the Kaggle files, which are not included in this repository.
+
+## 7. Limitations
 
 - One 16-day test window in August, opened four times (see section 4). Accuracy in December may differ.
 - **The model still underestimates paydays:** forecasts were 8-11% too low from 31 July to 2 August, and 12-15% too high on the weekend after the 11 August holiday.
@@ -152,7 +166,7 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 - Rarely sold families (books, home appliances, baby care) are not forecast reliably at daily level.
 - The effects are associations after adjustment, not proof of cause. They should not be transferred to Indonesia without local data.
 
-## 7. Project structure
+## 8. Project Structure
 
 ```
 ├── notebooks/            # 00 problem definition → 01 EDA → 02 effects → 03 baseline → 04 modeling → 05 evaluation
@@ -172,13 +186,16 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 └── data/                 # Kaggle files go into data/raw/ (not versioned)
 ```
 
-## 8. How to run
+## 9. How to Run
 
 ```bash
+git clone https://github.com/ddapppa/store-sales-forecasting.git
+cd store-sales-forecasting
 conda create -n store-sales python=3.11
 conda activate store-sales
 pip install -r requirements.txt
-pip install -r requirements-gpu.txt   # optional, NVIDIA GPU only
+pip install -r requirements-gpu.txt                       # optional, NVIDIA GPU only
+python -m ipykernel install --user --name store-sales     # kernel used by the notebooks
 ```
 
 1. Join the competition on Kaggle, download the data and extract the CSV files into `data/raw/`.
@@ -190,13 +207,24 @@ python scripts/build_app_data.py
 streamlit run streamlit_app/app.py
 ```
 
+Run the tests with `pytest`. They use small synthetic data, so no download is needed.
+
 To rerun every experiment: `python scripts/run_experiments.py`. Ridge, LightGBM, XGBoost, CatBoost and the neural network use an NVIDIA GPU automatically when one is available and fall back to the CPU otherwise (Prophet is CPU only). Set `STORE_SALES_DEVICE=cpu` to force the CPU, or `STORE_SALES_DEVICE=shared` to train only the light neural network on the GPU and everything else on the CPU. In an early comparison on an RTX 3060, CatBoost training dropped from about 300 to 29 seconds per validation window.
 
-## 9. Tech stack
+## 10. Tech Stack
 
-Python · pandas · statsmodels · Prophet · scikit-learn · LightGBM · XGBoost · CatBoost · PyTorch · CuPy · SHAP values · Streamlit · Plotly · pytest · GitHub Actions
+Python · pandas · statsmodels · Prophet · scikit-learn · LightGBM · XGBoost · CatBoost · PyTorch · CuPy · SHAP values · Streamlit · Plotly · pytest
+
+## 11. Further Reading (Indonesian)
+
+- [`docs/storytelling.md`](docs/storytelling.md): the project told as a story, with the decisions that mattered most
+- [`notebooks/00_problem_definition.md`](notebooks/00_problem_definition.md): problem definition, success metrics and known limits
+
+## License
+
+The code is released under the [MIT License](LICENSE). The Kaggle data is not included and remains subject to the [competition rules](https://www.kaggle.com/competitions/store-sales-time-series-forecasting/rules).
 
 ## Author
 
 **Daffa Nayottama**
-[LinkedIn](https://www.linkedin.com/in/daffanayottama/) · [GitHub](https://github.com/ddapppa)
+[LinkedIn](https://www.linkedin.com/in/daffanayottama/) · [GitHub](https://github.com/ddapppa) · daffanayottama123@gmail.com

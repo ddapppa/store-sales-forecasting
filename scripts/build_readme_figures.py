@@ -6,6 +6,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.dates import DateFormatter
 from matplotlib.ticker import FuncFormatter, PercentFormatter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -41,7 +42,8 @@ def family_effects(top: int = 6) -> plt.Figure:
     for ax, (effect, title) in zip(axes, panels):
         data = table.query("effect == @effect and significant").nlargest(top, "uplift")
         ax.barh(np.arange(len(data)), data["uplift"], height=0.6, color=BLUE)
-        ax.set_yticks(np.arange(len(data)), data["family"].str.title().str.replace(" Ii", " II"), color=INK)
+        names = data["family"].str.title().replace({" Ii": " II", " And ": " and ", ",": ", "}, regex=True)
+        ax.set_yticks(np.arange(len(data)), names, color=INK)
         ax.set_ylim(len(data) - 0.4, -0.6)
         for i, value in enumerate(data["uplift"]):
             ax.annotate(f"{value:+.0%}", (value, i), xytext=(4, 0), textcoords="offset points", va="center")
@@ -77,7 +79,11 @@ def forecast(holdout: pd.DataFrame, best: str, train: pd.DataFrame) -> plt.Figur
     ax.plot(daily.index, daily["Minggu lalu"], color=ORANGE, lw=1.6, label="Repeat last week")
     name = "Combined model" if best == ENSEMBLE else best
     ax.plot(daily.index, daily[best], color=BLUE, lw=2.4, label=f"{name} forecast")
-    ax.axvline(daily.index[0] - pd.Timedelta(hours=12), color=MUTED, lw=1)
+    start = daily.index[0] - pd.Timedelta(hours=12)
+    ax.axvline(start, color=MUTED, lw=1)
+    ax.annotate("Forecast starts", (start, 1), xycoords=("data", "axes fraction"), xytext=(6, -12),
+                textcoords="offset points", color=MUTED)
+    ax.xaxis.set_major_formatter(DateFormatter("%d %b"))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 1e6:.1f}M"))
     ax.set(title="Total sales: 16-day forecast on the test window", ylabel="Units sold")
     ax.legend(ncols=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))

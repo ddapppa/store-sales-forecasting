@@ -26,8 +26,8 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Draf pribadi
-docs/linkedin_post.md
+# Bahan LinkedIn (pribadi)
+docs/linkedin/
 
 # File submission Kaggle (buat ulang dengan scripts/make_submission.py)
 submissions/

@@ -8,7 +8,7 @@ Data toko Indonesia yang terbuka sulit didapat, jadi saya memakai data supermark
 
 ## 2. Yang ditemukan
 
-- **Gajian menaikkan penjualan sekitar 8%** selama tiga hari. Puncaknya sehari setelah gajian (+17%), bukan pada harinya.
+- **Gajian menaikkan penjualan sekitar 8%** selama tiga hari. Puncaknya sehari setelah gajian (+17% dibanding sepuluh hari setelah gajian), bukan pada harinya.
 - **Hari libur nasional menaikkan penjualan 11%, dan menjelang Natal 22%.**
 - **Menjelang libur biasa, penjualan justru turun sekitar 4%.** Dugaan awal saya salah: tidak semua hari raya memicu belanja persiapan seperti Lebaran.
 
