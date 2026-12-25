@@ -28,3 +28,6 @@ Thumbs.db
 
 # Draf pribadi
 docs/linkedin_post.md
+
+# File submission Kaggle (buat ulang dengan scripts/make_submission.py)
+submissions/

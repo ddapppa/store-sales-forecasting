@@ -1,18 +1,28 @@
 """
-Gabungan dua XGBoost: satu model untuk semua kategori, dan satu model kecil khusus
-tiap kategori. Model umum belajar pola yang berlaku di mana-mana; model per kategori
-menangkap kebiasaan khusus. Kesalahan keduanya berbeda, sehingga rata-ratanya lebih baik.
+Model akhir: rata-rata tiga model yang cara melihat masalahnya berbeda.
+
+- LightGBM umum: satu model untuk semua kategori, menebak ke-16 hari sekaligus. Belajar
+  pola yang berlaku di mana-mana.
+- XGBoost per kategori: tiap kategori punya model kecil sendiri, sehingga kebiasaan
+  khusus kategori itu tertangkap.
+- LightGBM berantai (recursive_model.py): satu model yang menebak sehari demi sehari.
+
+Letak kesalahan ketiganya berbeda, sehingga rata-ratanya lebih baik daripada masing-masing.
 """
 
 import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from src.features import feature_columns
+from src.extended_features import PREFIX
+from src.features import FeatureBuilder, feature_columns
+from src.modeling.recursive_model import RECURSIVE_MODEL, forecast_recursive
 from src.modeling.tabular_models import model_params, predict, target, train_model
 
-ENSEMBLE = "Gabungan XGBoost"
+ENSEMBLE = "Model gabungan"
+GENERAL_MODEL = "LightGBM"
 FAMILY_MODEL = "XGBoost per kategori"
+COMPONENTS = (GENERAL_MODEL, FAMILY_MODEL, RECURSIVE_MODEL)
 # Data tiap kategori jauh lebih sedikit, jadi pohonnya lebih dangkal.
 FAMILY_PARAMS = {"max_depth": 6, "min_child_weight": 30, "colsample_bytree": 0.4}
 
@@ -54,13 +64,35 @@ def predict_family_models(models: dict, frame: pd.DataFrame) -> np.ndarray:
     return prediction
 
 
-def combine(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+def combine(*forecasts: np.ndarray) -> np.ndarray:
     """Rata-rata dalam skala log, sesuai cara RMSLE mengukur kesalahan."""
-    return np.expm1((np.log1p(first) + np.log1p(second)) / 2)
+    return np.expm1(np.mean([np.log1p(forecast) for forecast in forecasts], axis=0))
 
 
-def train_and_predict(data: pd.DataFrame, frame: pd.DataFrame, settings: dict) -> np.ndarray:
-    """Latih kedua model lalu gabungkan prediksinya untuk `frame`."""
-    general, columns = train_model("XGBoost", data, settings["XGBoost"])
-    by_family, _ = train_family_models(data, settings[FAMILY_MODEL])
-    return combine(predict("XGBoost", general, frame, columns), predict_family_models(by_family, frame))
+def forecast_components(builder: FeatureBuilder, origin, settings: dict, names: tuple[str, ...] = COMPONENTS,
+                        **training_options) -> pd.DataFrame:
+    """
+    Latih model-model penyusun gabungan dengan data sebelum `origin`, lalu prediksi 16 hari.
+    Satu kolom per model; urutan baris sama dengan builder.build(origin).
+    """
+    forecasts = {}
+    if GENERAL_MODEL in names or FAMILY_MODEL in names:
+        training = builder.build_training_set(origin, extended=True, **training_options)
+        frame = builder.build(origin, extended=True)
+    if GENERAL_MODEL in names:
+        # Fitur tambahan hanya terbukti membantu model per kategori.
+        extended = tuple(column for column in training if column.startswith(PREFIX))
+        model, columns = train_model(GENERAL_MODEL, training, settings[GENERAL_MODEL], drop_features=extended)
+        forecasts[GENERAL_MODEL] = predict(GENERAL_MODEL, model, frame, columns)
+    if FAMILY_MODEL in names:
+        models, _ = train_family_models(training, settings[FAMILY_MODEL])
+        forecasts[FAMILY_MODEL] = predict_family_models(models, frame)
+    if RECURSIVE_MODEL in names:
+        forecasts[RECURSIVE_MODEL] = forecast_recursive(builder, origin, settings[RECURSIVE_MODEL])
+    return pd.DataFrame(forecasts)
+
+
+def forecast_ensemble(builder: FeatureBuilder, origin, settings: dict, **training_options) -> np.ndarray:
+    """Prediksi model gabungan untuk 16 hari mulai `origin`."""
+    forecasts = forecast_components(builder, origin, settings, **training_options)
+    return combine(*(forecasts[name] for name in COMPONENTS))

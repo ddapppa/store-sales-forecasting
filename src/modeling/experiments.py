@@ -17,15 +17,18 @@ from src.data import build_panel, load_raw_tables
 from src.features import RECURRING_EFFECTS, FeatureBuilder
 from src.modeling import baselines, prophet_model
 from src.modeling.ensemble import (
-    ENSEMBLE, FAMILY_MODEL, combine, predict_family_models, train_and_predict, train_family_models,
+    COMPONENTS, ENSEMBLE, FAMILY_MODEL, combine, forecast_components, forecast_ensemble, train_family_models,
 )
 from src.modeling.evaluate import rmsle
+from src.modeling.recursive_model import RECURSIVE_MODEL, validate_recursive
 from src.modeling.tabular_models import (
     TABULAR_MODELS, build_folds, cross_validate, predict, train_model,
 )
 
 BASELINES = ("Minggu lalu", "Rata-rata 4 minggu")
 MODELS = ("Prophet", *TABULAR_MODELS)
+# Dua model tambahan yang hanya dipakai sebagai penyusun model gabungan.
+EXTRA_MODELS = (FAMILY_MODEL, RECURSIVE_MODEL)
 MAX_ROUNDS = {"LightGBM": 800, "XGBoost": 800, "CatBoost": 1000, FAMILY_MODEL: 300}
 
 CV_PATH = config.TABLES_DIR / "cv_rmsle.csv"
@@ -86,11 +89,14 @@ def validate_model(builder: FeatureBuilder, name: str, force: bool = False) -> p
     tables = []
     for origin in config.VALIDATION_ORIGINS:
         began = time.time()
-        folds = build_folds(builder, [origin])
-        if name == FAMILY_MODEL:
-            _, curve = train_family_models(folds[origin][0], MAX_ROUNDS[name], folds[origin][1])
+        if name == RECURSIVE_MODEL:
+            table = validate_recursive(builder, origin)
+        elif name == FAMILY_MODEL:
+            train, valid = build_folds(builder, [origin], extended=True)[origin]
+            _, curve = train_family_models(train, MAX_ROUNDS[name], valid)
             table = pd.DataFrame({origin: curve}, index=pd.RangeIndex(1, len(curve) + 1, name="setting"))
         else:
+            folds = build_folds(builder, [origin])
             table, _ = cross_validate(name, folds, max_rounds=MAX_ROUNDS.get(name, 0))
         tables.append(table)
         print(f"{origin} {name}: {table.min().iloc[0]:.4f} ({time.time() - began:.0f} dtk)", flush=True)
@@ -119,16 +125,14 @@ def run_cross_validation(builder: FeatureBuilder, force: bool = False) -> tuple[
             scores.setdefault(name, {})[origin] = rmsle(actual, forecast)
 
     settings = {}
-    for name in TABULAR_MODELS:
+    for name in (*TABULAR_MODELS, *EXTRA_MODELS):
         table = validate_model(builder, name)
         settings[name] = best_setting(name, table)
         scores[name] = table.loc[settings[name]].to_dict()
 
-    settings[FAMILY_MODEL] = best_setting(FAMILY_MODEL, validate_model(builder, FAMILY_MODEL))
     for origin in config.VALIDATION_ORIGINS:
-        train, valid = build_folds(builder, [origin])[origin]
-        prediction = train_and_predict(train, valid, settings)
-        scores.setdefault(ENSEMBLE, {})[origin] = rmsle(valid["sales"], prediction)
+        actual = builder.build(origin)["sales"]
+        scores.setdefault(ENSEMBLE, {})[origin] = rmsle(actual, forecast_ensemble(builder, origin, settings))
 
     windows = list(config.VALIDATION_ORIGINS)
     result = pd.DataFrame(scores).T.rename_axis("model")[windows]
@@ -142,7 +146,7 @@ def run_cross_validation(builder: FeatureBuilder, force: bool = False) -> tuple[
 
 def select_model(scores: pd.DataFrame) -> str:
     """Model dengan rata-rata RMSLE validasi terkecil. Holdout tidak ikut menentukan."""
-    return scores.loc[[*TABULAR_MODELS, ENSEMBLE], "mean"].idxmin()
+    return scores.loc[[*TABULAR_MODELS, *EXTRA_MODELS, ENSEMBLE], "mean"].idxmin()
 
 
 def run_ablation(builder: FeatureBuilder, rounds: int, name: str = "XGBoost",
@@ -190,24 +194,36 @@ def run_holdout(builder: FeatureBuilder, settings: dict, force: bool = False) ->
     """
     Ujian akhir: latih semua model dari data sebelum holdout, prediksi 16 hari.
     Dijalankan setelah model dipilih lewat validasi, bukan untuk memilih model.
+    Model yang prediksinya sudah tersimpan tidak dilatih ulang, kecuali force=True.
     """
-    if HOLDOUT_PATH.exists() and not force:
-        return pd.read_parquet(HOLDOUT_PATH)
+    names = (*BASELINES, *MODELS, *EXTRA_MODELS, ENSEMBLE)
     origin = config.HOLDOUT_ORIGIN
-    frame = builder.build(origin)
-    result = frame[["date", "horizon", "store_nbr", "family", "sales"]].copy()
-    for name, forecast in _untrained_forecasts(builder, origin).items():
-        # Baris frame berurutan per hari, jadi matriks dibaca kolom demi kolom.
-        result[name] = forecast.ravel(order="F")
-    training = builder.build_training_set(origin)
-    config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    for name in TABULAR_MODELS:
-        model, columns = train_model(name, training, settings[name])
-        result[name] = predict(name, model, frame, columns)
-        joblib.dump({"model": model, "columns": columns},
-                    config.MODELS_DIR / f"{name.lower()}_holdout.joblib")
-    by_family, _ = train_family_models(training, settings[FAMILY_MODEL])
-    result[ENSEMBLE] = combine(result["XGBoost"], predict_family_models(by_family, frame))
+    if HOLDOUT_PATH.exists() and not force:
+        result = pd.read_parquet(HOLDOUT_PATH)
+    else:
+        result = builder.build(origin)[["date", "horizon", "store_nbr", "family", "sales"]].copy()
+    missing = [name for name in names if name not in result]
+    if not missing:
+        return result
+
+    if not set(missing).isdisjoint((*BASELINES, "Prophet")):
+        for name, forecast in _untrained_forecasts(builder, origin).items():
+            # Baris frame berurutan per hari, jadi matriks dibaca kolom demi kolom.
+            result[name] = forecast.ravel(order="F")
+    tabular = [name for name in TABULAR_MODELS if name in missing]
+    if tabular:
+        frame, training = builder.build(origin), builder.build_training_set(origin)
+        config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        for name in tabular:
+            model, columns = train_model(name, training, settings[name])
+            result[name] = predict(name, model, frame, columns)
+            joblib.dump({"model": model, "columns": columns},
+                        config.MODELS_DIR / f"{name.lower()}_holdout.joblib")
+    extra = tuple(name for name in EXTRA_MODELS if name in missing)
+    if extra:
+        result[list(extra)] = forecast_components(builder, origin, settings, extra)
+    result[ENSEMBLE] = combine(*(result[name] for name in COMPONENTS))
+    result = result[["date", "horizon", "store_nbr", "family", "sales", *names]]
     HOLDOUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     result.to_parquet(HOLDOUT_PATH, index=False)
     return result
@@ -217,10 +233,11 @@ def forecast_future(builder: FeatureBuilder, name: str, settings: dict) -> pd.Da
     """Latih model terpilih dengan seluruh data, lalu prediksi 16 hari setelahnya."""
     origin = builder.panel.dates[builder.panel.n_sales_days]
     frame = builder.build(origin)
-    training = builder.build_training_set(origin)
     if name == ENSEMBLE:
-        prediction = train_and_predict(training, frame, settings)
+        prediction = forecast_ensemble(builder, origin, settings)
+    elif name in EXTRA_MODELS:
+        prediction = forecast_components(builder, origin, settings, (name,))[name]
     else:
-        model, columns = train_model(name, training, settings[name])
+        model, columns = train_model(name, builder.build_training_set(origin), settings[name])
         prediction = predict(name, model, frame, columns)
     return frame[["date", "horizon", "store_nbr", "family"]].assign(prediction=prediction)

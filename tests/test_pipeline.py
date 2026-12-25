@@ -10,20 +10,31 @@ from src.data import not_sold_days, stable_start
 from src.effects import add_effect_flags, estimate_effects
 from src.features import feature_columns
 from src.modeling.baselines import seasonal_naive
-from src.modeling.ensemble import combine, predict_family_models, train_family_models
+from src.modeling.ensemble import (
+    COMPONENTS, combine, forecast_components, forecast_ensemble, predict_family_models, train_family_models,
+)
 from src.modeling.evaluate import bias, rmsle, wape
+from src.modeling.recursive_model import (
+    DailyFeatures, forecast_recursive, predict_recursive, train_recursive, validate_recursive,
+)
 from src.modeling.tabular_models import TABULAR_MODELS, build_folds, cross_validate, predict, train_model
 
 ORIGIN = pd.Timestamp(config.HOLDOUT_ORIGIN)
 
 
-def test_features_ignore_everything_after_origin(tables, builder):
-    """Ubah semua angka mulai origin; fitur tidak boleh ikut berubah."""
+@pytest.fixture(scope="session")
+def altered_builder(tables):
+    """Data yang sama, tetapi semua angka mulai origin diganti dengan angka ngawur."""
     changed = {name: table.copy() for name, table in tables.items()}
     for name, column in (("train", "sales"), ("transactions", "transactions"), ("oil", "dcoilwtico")):
         future = changed[name]["date"] >= ORIGIN
         changed[name][column] = changed[name][column].astype(float).mask(future, 99_999.0)
-    original, altered = builder.build(ORIGIN), make_builder(changed).build(ORIGIN)
+    return make_builder(changed)
+
+
+def test_features_ignore_everything_after_origin(builder, altered_builder):
+    """Ubah semua angka mulai origin; fitur tidak boleh ikut berubah."""
+    original, altered = builder.build(ORIGIN, extended=True), altered_builder.build(ORIGIN, extended=True)
     columns = feature_columns(original)
     # Toleransi hanya untuk pembulatan float32.
     pd.testing.assert_frame_equal(original[columns], altered[columns], rtol=0, atol=1e-5)
@@ -36,13 +47,10 @@ def test_training_targets_end_before_origin(builder):
     assert "sales" not in feature_columns(training)
 
 
-def test_training_set_ignores_everything_after_origin(tables, builder):
+def test_training_set_ignores_everything_after_origin(builder, altered_builder):
     """Origin yang sangat baru ikut dilatih; penjualan sejak `origin` tetap tidak boleh bocor."""
-    changed = {name: table.copy() for name, table in tables.items()}
-    future = changed["train"]["date"] >= ORIGIN
-    changed["train"]["sales"] = changed["train"]["sales"].mask(future, 99_999.0)
-    original = builder.build_training_set(ORIGIN, n_origins=2)
-    altered = make_builder(changed).build_training_set(ORIGIN, n_origins=2)
+    original = builder.build_training_set(ORIGIN, n_origins=2, extended=True)
+    altered = altered_builder.build_training_set(ORIGIN, n_origins=2, extended=True)
     assert original["origin"].max() > ORIGIN - pd.Timedelta(days=config.HORIZON)
     pd.testing.assert_frame_equal(original, altered, rtol=0, atol=1e-5)
 
@@ -128,6 +136,35 @@ def test_family_models_predict_every_row(builder):
     prediction = predict_family_models(models, valid)
     assert set(models) == {"BEVERAGES", "BOOKS"} and len(curve) == 5
     assert curve[-1] == pytest.approx(rmsle(valid["sales"], prediction), abs=1e-3)
+
+
+def test_recursive_model_ignores_future_sales(builder, altered_builder):
+    """Model berantai memakai tebakannya sendiri sebagai riwayat, bukan penjualan yang sebenarnya."""
+    forecasts = [forecast_recursive(source, ORIGIN, rounds=20) for source in (builder, altered_builder)]
+    np.testing.assert_array_equal(*forecasts)
+
+
+def test_recursive_forecast_follows_the_row_order_of_the_feature_table(builder):
+    frame = builder.build(ORIGIN).assign(prediction=forecast_recursive(builder, ORIGIN, rounds=20))
+    features = DailyFeatures(builder, ORIGIN)
+    matrix = predict_recursive(features, train_recursive(features, rounds=20))
+    for i, row in builder.panel.series.iterrows():
+        rows = frame[(frame["store_nbr"] == row["store_nbr"]) & (frame["family"] == row["family"])]
+        np.testing.assert_allclose(rows.sort_values("date")["prediction"], matrix[i])
+
+
+def test_recursive_validation_scores_every_setting(builder):
+    table = validate_recursive(builder, ORIGIN, rounds=(5, 20))
+    assert list(table.index) == [5, 20] and np.isfinite(table).all(axis=None)
+
+
+def test_combined_model_averages_its_components(builder):
+    settings = {name: 10 for name in COMPONENTS}
+    parts = forecast_components(builder, ORIGIN, settings, n_origins=5)
+    combined = forecast_ensemble(builder, ORIGIN, settings, n_origins=5)
+    assert len(combined) == len(builder.build(ORIGIN))
+    assert np.isfinite(combined).all() and (combined >= 0).all()
+    np.testing.assert_allclose(combined, combine(*(parts[name] for name in COMPONENTS)))
 
 
 def test_combined_forecast_averages_in_log_scale():

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import config, plots
 from src.data import load_raw_tables
+from src.modeling.ensemble import ENSEMBLE
 from src.modeling.experiments import CV_PATH, HOLDOUT_PATH, select_model
 from src.plots import BLUE, INK, MUTED, ORANGE
 
@@ -59,7 +60,7 @@ def forecast(holdout: pd.DataFrame, best: str) -> plt.Figure:
     shown = total[total.index >= daily.index[0] - pd.Timedelta(days=42)]
     ax.plot(shown.index, shown, color=INK, label="Actual")
     ax.plot(daily.index, daily["Minggu lalu"], color=ORANGE, lw=1.6, label="Repeat last week")
-    name = best.replace("Gabungan", "Combined")
+    name = "Combined model" if best == ENSEMBLE else best
     ax.plot(daily.index, daily[best], color=BLUE, lw=2.4, label=f"{name} forecast")
     ax.axvline(daily.index[0] - pd.Timedelta(hours=12), color=MUTED, lw=1)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 1e6:.1f}M"))

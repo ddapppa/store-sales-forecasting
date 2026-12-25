@@ -38,3 +38,24 @@ def score_models(frame: pd.DataFrame, models: list[str], by: str | None = None) 
         for name, group in groups for model in models
     ]
     return pd.DataFrame(rows)
+
+
+def rmsle_with_known_averages(frame: pd.DataFrame, name: str) -> pd.Series:
+    """
+    Seberapa rendah RMSLE bila sebagian jawaban boleh diintip? Kesalahan rata-rata tiap
+    kategori per hari, tiap toko per hari, lalu tiap pasangan toko x kategori dihapus
+    bertahap. Yang tersisa adalah naik turunnya penjualan harian yang acak.
+    """
+    error = np.log1p(frame["sales"]) - np.log1p(frame[name])
+    steps = {
+        "Prediksi asli": None,
+        "+ tahu rata-rata tiap kategori per hari": ["date", "family"],
+        "+ tahu rata-rata tiap toko per hari": ["date", "store_nbr"],
+        "+ tahu rata-rata tiap toko x kategori": ["store_nbr", "family"],
+    }
+    scores = {}
+    for label, keys in steps.items():
+        if keys:
+            error = error - error.groupby([frame[key] for key in keys], observed=True).transform("mean")
+        scores[label] = float(np.sqrt((error**2).mean()))
+    return pd.Series(scores, name="RMSLE")

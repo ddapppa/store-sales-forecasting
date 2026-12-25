@@ -11,7 +11,7 @@
 ![Prophet](https://img.shields.io/badge/Prophet-1.6-3B5998)
 ![Streamlit](https://img.shields.io/badge/Streamlit-demo-FF4B4B?logo=streamlit&logoColor=white)
 
-<img src="reports/figures/readme_forecast.png" alt="Actual sales, XGBoost forecast and repeat-last-week baseline on the 16-day test window" width="90%">
+<img src="reports/figures/readme_forecast.png" alt="Actual sales, combined model forecast and repeat-last-week baseline on the 16-day test window" width="90%">
 
 </div>
 
@@ -19,10 +19,11 @@
 
 ## Highlights
 
-- **36% less volume error than "repeat last week"** on a 16-day test window (WAPE 13.2% vs. 20.7%), and 25% less than a stronger 4-week weekday average.
+- **35% less volume error than "repeat last week"** on a 16-day test window (WAPE 13.4% vs. 20.7%), and 24% less than a stronger 4-week weekday average.
 - **Paydays lift total sales by about 8%** for three days, peaking at **+17% the day after payday**, not on payday itself.
 - **Not every holiday triggers a shopping rush:** sales rise 11% *on* national holidays and 22% before Christmas, but fall about 4% in the three days before an ordinary holiday.
-- **Five models compared** on four time-ordered validation windows. Hand-built features mattered more than model complexity: plain Ridge regression beat Prophet.
+- **Five models compared** on four time-ordered validation windows. The final forecast averages the best of them with two models that look at the problem differently.
+- **Hand-built features mattered more than model complexity:** plain Ridge regression beat Prophet.
 - **Three data traps found and fixed**, including one that made the model predict holiday sales about 80% too low ([details](#5-what-nearly-went-wrong)).
 
 ---
@@ -73,15 +74,17 @@ Sales, promotions, holidays, transactions, oil price
 Training on the last 12 months; the weight of older data halves every 120 days
         │
         ▼
-5 models, 1 combination and 2 baselines on 4 validation windows of 16 days (28 May - 30 Jul 2017)
+5 models, 1 combined model and 2 baselines on 4 validation windows of 16 days (28 May - 30 Jul 2017)
         │
         ▼
-Combined XGBoost selected ─► final test on 31 Jul - 15 Aug 2017
+Combined model selected ─► final test on 31 Jul - 15 Aug 2017
 ```
 
 | Model | Validation RMSLE | Test RMSLE | Test WAPE | Test bias |
 |---|---|---|---|---|
-| **Combined XGBoost (selected)** | **0.3785** | **0.3910** | **13.2%** | +0.9% |
+| **Combined model (selected)** | **0.3756** | **0.3881** | **13.4%** | +2.9% |
+| XGBoost per category | 0.3788 | 0.3891 | 13.2% | +1.7% |
+| Recursive LightGBM | 0.3799 | 0.3963 | 14.8% | +5.9% |
 | LightGBM | 0.3802 | 0.3970 | 14.0% | +1.6% |
 | XGBoost | 0.3808 | 0.4027 | 13.9% | +1.2% |
 | CatBoost | 0.3907 | 0.3939 | 14.0% | +1.8% |
@@ -92,11 +95,34 @@ Combined XGBoost selected ─► final test on 31 Jul - 15 Aug 2017
 
 *RMSLE* measures relative error, so small and large categories both count. *WAPE* is total absolute error divided by total sales.
 
-- **Combined XGBoost** averages two models: one trained on all families, and one small model per family. They make different mistakes, so the average beats both.
-- **What improved the first version** (validation RMSLE 0.3888, test 0.4119): training up to the last days before the forecast instead of stopping 16 days earlier, giving recent data more weight, and adding features on past paydays, daily lags and promotion changes. RMSLE fell for every feature-based model. The test WAPE of XGBoost and LightGBM alone rose slightly (0.2-0.3 points); the combination improved on both metrics.
-- **The test window was opened twice**, once per version. Every choice was made on validation data, but the idea of working on paydays came partly from the first test, so the final result may be slightly optimistic. The first results are kept in [`holdout_scores_first_version.csv`](reports/tables/holdout_scores_first_version.csv).
-- The model beats the 4-week average in **32 of 33** product families. The largest are also among the most accurate: Grocery I (30% of sales) 10.3% WAPE, Produce (15%) 8.3%.
-- Error grows only slightly with distance: about 0.38 RMSLE in the first week and 0.41 in the last days.
+The **combined model** is the average of three forecasts, each made in a different way:
+
+- **LightGBM:** one model for all categories that forecasts the 16 days at once.
+- **XGBoost per category:** 33 small models, one per product category, with 29 extra features such as sales of the same category in similar stores. Two of these ideas (similar stores, and promotions on other categories in the same store) come from a [public Kaggle notebook by rouaanaim](https://www.kaggle.com/code/rouaanaim/store-sales-neural-demand-forecasts).
+- **Recursive LightGBM:** it only learns to forecast tomorrow. That forecast is then treated as history to forecast the day after, 16 times in a row.
+
+Their errors fall in different places and partly cancel out, so the average beats each of the three in all four validation windows (RMSLE 0.3756 vs. 0.3788 for the best single one). A neural network was also tried; adding it lowered RMSLE by less than 0.001, so it was left out.
+
+### Three versions
+
+| Version | Selected model | Validation RMSLE | Test RMSLE | Test WAPE | What changed |
+|---|---|---|---|---|---|
+| 1 | XGBoost | 0.3888 | 0.4119 | 13.7% | Starting point |
+| 2 | Average of two XGBoost models | 0.3785 | 0.3910 | 13.2% | Training data up to the last days before the forecast, more weight on recent days, features on past paydays, daily lags and promotion changes |
+| 3 | Combined model | 0.3756 | 0.3881 | 13.4% | 29 extra features for the per-category models, plus the recursive model |
+
+Version 3 lowered RMSLE again, but its WAPE is slightly higher than version 2's: the recursive model over-forecast this test window by 5.9%. The selection was not changed after seeing this.
+
+**The test window was opened three times**, once per version. Every choice was made on validation data, but the idea of working on paydays came partly from the first test, so the final result may be slightly optimistic. Earlier results are kept in [`holdout_scores_first_version.csv`](reports/tables/holdout_scores_first_version.csv) and [`holdout_scores_second_version.csv`](reports/tables/holdout_scores_second_version.csv).
+
+### How much lower could the error go?
+
+Daily sales of one category in one store are partly random. As a thought experiment, the test forecast was corrected with the *true* average of every category per day, every store per day and every store-category pair: 3,174 numbers that no forecast could know. RMSLE still only falls from 0.39 to 0.33. What remains is the day-to-day variation of single store-category pairs, which this data barely explains.
+
+### Other findings
+
+- The model beats the 4-week average in **32 of 33** product families. The largest are also among the most accurate: Grocery I (30% of sales) 10.4% WAPE, Produce (15%) 8.4%.
+- Error grows only slightly with distance: about 0.38 RMSLE in the first week and 0.40 in the last days.
 - **Promotions are the most useful extra information.** Oil price adds almost nothing over a 16-day horizon.
 
 ## 5. What nearly went wrong
@@ -111,8 +137,8 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 
 ## 6. Limitations
 
-- One 16-day test window in August, opened twice (see section 4). Accuracy in December may differ.
-- **The model still underestimates paydays:** forecasts were 5-11% too low from 31 July to 2 August, and 11-14% too high on the weekend after the 11 August holiday.
+- One 16-day test window in August, opened three times (see section 4). Accuracy in December may differ.
+- **The model still underestimates paydays:** forecasts were 6-8% too low from 31 July to 2 August, and 13-16% too high on the weekend after the 11 August holiday.
 - Promotion plans are assumed to be known 16 days ahead.
 - Rarely sold families (books, home appliances, baby care) are not forecast reliably at daily level.
 - The effects are associations after adjustment, not proof of cause. They should not be transferred to Indonesia without local data.
@@ -125,11 +151,13 @@ Leakage is also tested directly: replacing all future sales, transactions and oi
 │   ├── data.py               # Loading, sales panel, recording checks
 │   ├── calendar_features.py  # Holidays (including transferred ones) and paydays
 │   ├── features.py           # Leakage-safe features and training sets
+│   ├── extended_features.py  # Extra features for the per-category models
+│   ├── windows.py            # Rolling and group averages shared by the feature code
 │   ├── effects.py            # Payday and holiday effect estimates
 │   ├── plots.py
-│   └── modeling/             # Baselines, five models, combined model, metrics, experiments
+│   └── modeling/             # Baselines, five models, recursive and combined model, metrics, experiments
 ├── streamlit_app/        # Interactive demo
-├── scripts/              # Rerun experiments, build demo data and README figures
+├── scripts/              # Rerun experiments, build demo data, README figures and a Kaggle submission file
 ├── tests/                # Leakage, calendar, metric and model tests on synthetic data
 ├── reports/              # Figures and result tables
 ├── docs/                 # Project story (Indonesian)

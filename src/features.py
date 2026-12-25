@@ -8,6 +8,7 @@ memang sudah diketahui sebelumnya: kalender dan jadwal promosi.
 
 import warnings
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 import pandas as pd
@@ -15,6 +16,7 @@ import pandas as pd
 from src import config
 from src.calendar_features import build_local_holiday_matrix, build_national_calendar
 from src.data import SalesPanel
+from src.extended_features import ExtendedFeatures
 
 MEAN_WINDOWS = (3, 7, 14, 28, 56, 112)
 WEEKDAY_WINDOWS = (4, 8)
@@ -106,8 +108,15 @@ class FeatureBuilder:
             "month_day": self.calendar["day_of_month"].to_numpy(),
         }
 
-    def build(self, origin, horizon: int = config.HORIZON) -> pd.DataFrame:
-        """Satu baris per toko x kategori x hari. Kolom sales NaN bila belum terjadi."""
+    @cached_property
+    def extended_features(self) -> ExtendedFeatures:
+        return ExtendedFeatures(self)
+
+    def build(self, origin, horizon: int = config.HORIZON, extended: bool = False) -> pd.DataFrame:
+        """
+        Satu baris per toko x kategori x hari. Kolom sales NaN bila belum terjadi.
+        extended=True menambahkan fitur toko sejenis dan riwayat jauh (extended_features.py).
+        """
         panel, start = self.panel, self.panel.position(origin)
         if not MIN_HISTORY_DAYS <= start <= panel.n_sales_days:
             raise ValueError(f"Origin {origin} di luar rentang yang punya cukup riwayat.")
@@ -119,7 +128,10 @@ class FeatureBuilder:
         frames = [
             self._day_features(history, per_series, start, step) for step in range(horizon)
         ]
-        return pd.concat(frames, ignore_index=True)
+        table = pd.concat(frames, ignore_index=True)
+        if not extended:
+            return table
+        return pd.concat([table, self.extended_features.build(start, horizon)], axis=1)
 
     def _series_features(self, history: np.ndarray, start: int, horizon: int) -> pd.DataFrame:
         """Fitur yang nilainya sama untuk seluruh 16 hari."""
@@ -213,7 +225,7 @@ class FeatureBuilder:
         return frame.astype({column: np.float32 for column in wide})
 
     def build_training_set(self, origin, n_origins: int = TRAINING_ORIGINS,
-                           step: int = TRAINING_STEP) -> pd.DataFrame:
+                           step: int = TRAINING_STEP, extended: bool = False) -> pd.DataFrame:
         """
         Data latih untuk memprediksi mulai `origin`: tiru situasi prakiraan di banyak
         origin yang lebih lama. Origin yang kurang dari 16 hari sebelumnya ikut dipakai,
@@ -225,7 +237,7 @@ class FeatureBuilder:
         valid = [day for day in candidates if self.panel.position(day) >= MIN_HISTORY_DAYS]
         if not valid:
             raise ValueError(f"Tidak ada cukup riwayat sebelum {origin} untuk data latih.")
-        frames = (self.build(day) for day in valid)
+        frames = (self.build(day, extended=extended) for day in valid)
         rows = pd.concat([frame[frame["date"] < origin] for frame in frames], ignore_index=True)
         rows["weight"] = np.float32(0.5) ** ((origin - rows["origin"]).dt.days / WEIGHT_HALF_LIFE_DAYS)
         in_earthquake = rows["date"].between(config.EARTHQUAKE_START, config.EARTHQUAKE_END)

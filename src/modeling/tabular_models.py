@@ -151,13 +151,14 @@ def train_model(name: str, data: pd.DataFrame, setting, params: dict | None = No
     return model, columns
 
 
-def build_folds(builder: FeatureBuilder, origins=config.VALIDATION_ORIGINS, **training_options):
+def build_folds(builder: FeatureBuilder, origins=config.VALIDATION_ORIGINS, extended: bool = False,
+                **training_options):
     """Pasangan (data latih, data uji) per jendela. Dibuat sekali, dipakai semua model."""
     folds = {}
     for origin in origins:
-        valid = builder.build(origin)
+        valid = builder.build(origin, extended=extended)
         folds[origin] = (
-            builder.build_training_set(origin, **training_options),
+            builder.build_training_set(origin, extended=extended, **training_options),
             valid[valid["sales"].notna()].reset_index(drop=True),
         )
     return folds

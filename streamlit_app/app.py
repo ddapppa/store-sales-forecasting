@@ -17,7 +17,8 @@ BLUE, ORANGE, RED, NEUTRAL = "#257de0", "#f47230", "#ec4647", "#c4c4c4"
 ACTUAL = "#7b838f"  # terbaca di mode terang maupun gelap
 ALL = "Semua"
 NAIVE = "Minggu lalu"
-MODELS = ("Prophet", "Ridge", "LightGBM", "XGBoost", "CatBoost", "Gabungan XGBoost")
+MODELS = ("Prophet", "Ridge", "LightGBM", "XGBoost", "CatBoost",
+          "XGBoost per kategori", "LightGBM berantai", "Model gabungan")
 SELECTABLE = MODELS[1:]
 
 
@@ -167,7 +168,7 @@ def models_tab(data: dict[str, pd.DataFrame], best: str) -> None:
         hovertemplate="%{y}: %{x:.4f}<extra></extra>",
     ))
     bars.update_xaxes(title="RMSLE pada data uji (makin kecil makin baik)")
-    st.plotly_chart(style(bars, 360), width="stretch")
+    st.plotly_chart(style(bars, 420), width="stretch")
     st.dataframe(
         table[["Validasi", "RMSLE", "WAPE", "Bias"]].rename(
             columns={"Validasi": "RMSLE validasi", "RMSLE": "RMSLE data uji"}
@@ -175,8 +176,9 @@ def models_tab(data: dict[str, pd.DataFrame], best: str) -> None:
                         "WAPE": lambda value: percent(value, signed=False), "Bias": percent}),
         width="stretch",
     )
-    st.caption(f"{best} dipilih dari hasil validasi, bukan dari data uji. Gabungan XGBoost adalah "
-               "rata-rata dua model: satu untuk semua kategori dan satu khusus per kategori.")
+    st.caption(f"{best} dipilih dari hasil validasi, bukan dari data uji. Model gabungan adalah rata-rata "
+               "tiga model: LightGBM untuk semua kategori, XGBoost khusus per kategori, dan LightGBM "
+               "berantai yang menebak sehari demi sehari.")
 
 
 def main() -> None:
