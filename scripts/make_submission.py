@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import config
 from src.modeling import experiments
 from src.modeling.ensemble import ENSEMBLE
-from src.modeling.tabular_models import TABULAR_MODELS, use_gpu
+from src.modeling.tabular_models import TABULAR_MODELS, describe_devices
 
 KEYS = ["date", "store_nbr", "family"]
 CACHE_PATH = config.PROCESSED_DATA_DIR / "future_predictions.parquet"
@@ -40,7 +40,7 @@ def forecast_models(names: list[str]) -> pd.DataFrame:
     if not missing:
         return cache
 
-    print("Perangkat:", "GPU" if use_gpu() else "prosesor", flush=True)
+    print(describe_devices(), flush=True)
     builder, _ = experiments.load_builder()
     settings = json.loads(experiments.SETTINGS_PATH.read_text())
     saved = cache

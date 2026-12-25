@@ -54,8 +54,9 @@ DEFAULT_PARAMS = {
 }
 
 # Pengaturan tambahan agar model berjalan di kartu grafis (GPU). Ridge memakai GPU
-# lewat CuPy (ridge_gpu.py). LightGBM dikunci di 4.6.0, karena paket pip 4.7.0 untuk
-# Windows dibuat tanpa dukungan GPU. Prophet hanya tersedia untuk prosesor.
+# lewat CuPy (ridge_gpu.py), jaringan saraf lewat PyTorch (neural_model.py). LightGBM
+# dikunci di 4.6.0, karena paket pip 4.7.0 untuk Windows dibuat tanpa dukungan GPU.
+# Prophet hanya tersedia untuk prosesor.
 GPU_PARAMS = {
     "LightGBM": {"device_type": "gpu", "gpu_use_dp": False},
     "XGBoost": {"device": "cuda"},
@@ -64,9 +65,21 @@ GPU_PARAMS = {
 
 
 @lru_cache
-def use_gpu() -> bool:
-    """GPU dipakai otomatis bila ada. Paksa ke prosesor dengan STORE_SALES_DEVICE=cpu."""
-    return os.environ.get("STORE_SALES_DEVICE", "").lower() != "cpu" and get_gpu_device_count() > 0
+def use_gpu(neural: bool = False) -> bool:
+    """
+    GPU dipakai otomatis bila ada. Variabel lingkungan STORE_SALES_DEVICE mengubahnya:
+    "cpu" = semua model di prosesor; "shared" = jaringan saraf yang ringan di GPU dan model
+    lain di prosesor, untuk kartu grafis yang tidak kuat bekerja berat.
+    """
+    device = os.environ.get("STORE_SALES_DEVICE", "").lower()
+    allowed = neural if device == "shared" else device != "cpu"
+    return allowed and get_gpu_device_count() > 0
+
+
+def describe_devices() -> str:
+    """Kalimat untuk layar: model mana berjalan di mana."""
+    device = {True: "GPU", False: "prosesor"}
+    return f"Jaringan saraf di {device[use_gpu(neural=True)]}, model lain di {device[use_gpu()]}"
 
 
 def model_params(name: str, extra: dict | None = None) -> dict:
@@ -151,14 +164,13 @@ def train_model(name: str, data: pd.DataFrame, setting, params: dict | None = No
     return model, columns
 
 
-def build_folds(builder: FeatureBuilder, origins=config.VALIDATION_ORIGINS, extended: bool = False,
-                **training_options):
+def build_folds(builder: FeatureBuilder, origins=config.VALIDATION_ORIGINS, **training_options):
     """Pasangan (data latih, data uji) per jendela. Dibuat sekali, dipakai semua model."""
     folds = {}
     for origin in origins:
-        valid = builder.build(origin, extended=extended)
+        valid = builder.build(origin)
         folds[origin] = (
-            builder.build_training_set(origin, extended=extended, **training_options),
+            builder.build_training_set(origin, **training_options),
             valid[valid["sales"].notna()].reset_index(drop=True),
         )
     return folds
@@ -176,10 +188,10 @@ def cross_validate(name: str, folds: dict, max_rounds: int = 1000, params: dict 
     for origin, (train, valid) in folds.items():
         columns = [c for c in feature_columns(train) if c not in drop_features]
         if name == "Ridge":
-            scores = {}
+            model, _ = _fit(name, train, columns, RIDGE_ALPHAS[0], params)
+            prepared, scores = model[:-1].transform(valid[columns]), {}
             for alpha in RIDGE_ALPHAS:
-                model, _ = _fit(name, train, columns, alpha, params)
-                error = np.clip(model.predict(valid[columns]), 0, None) - target(valid)
+                error = np.clip(model[-1].refit(alpha).predict(prepared), 0, None) - target(valid)
                 scores[alpha] = float(np.sqrt(np.mean(error**2)))
             curves[origin] = pd.Series(scores)
         else:

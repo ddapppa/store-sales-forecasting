@@ -1,6 +1,6 @@
 """Memuat data mentah Kaggle dan menyusunnya menjadi panel penjualan."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -102,3 +102,54 @@ def not_sold_days(daily_total: pd.Series, min_level: float = 100.0) -> pd.Series
     """
     typical = daily_total.rolling(28, min_periods=5).median()
     return (typical >= min_level) & (daily_total < 0.05 * typical)
+
+
+def mark_closed_days(panel: SalesPanel) -> SalesPanel:
+    """
+    Nol tidak selalu berarti tidak laku. Dua jenis nol ini diganti NaN (= tidak tercatat),
+    supaya model tidak menyimpulkan bahwa peminatnya hilang:
+
+    - toko tutup   : seluruh kategori di satu toko nol, padahal toko itu sudah pernah buka.
+                     Toko 18 dan 25 tutup berbulan-bulan sejak Agustus 2016.
+    - tidak dijual : satu kategori nol di seluruh toko (`not_sold_days`), misalnya minuman
+                     beralkohol pada dua akhir pekan pemilu tahun 2017.
+
+    Tanda untuk suatu hari hanya bergantung pada data sampai hari itu.
+    """
+    sales, closed = panel.sales.copy(), np.zeros(panel.sales.shape, dtype=bool)
+    for _, group in panel.series.groupby("store_nbr"):
+        total = np.nansum(sales[group.index], axis=0)
+        closed[np.ix_(group.index, (total == 0) & (np.cumsum(total) > 0))] = True
+    for _, group in panel.series.groupby("family"):
+        total = pd.Series(np.nansum(sales[group.index], axis=0))
+        closed[np.ix_(group.index, not_sold_days(total))] = True
+    sales[closed & (sales == 0)] = np.nan
+    return replace(panel, sales=sales)
+
+
+def repair_promotions(panel: SalesPanel) -> SalesPanel:
+    """
+    Ganti jadwal promosi yang jelas salah isi dengan median hari yang sama di pekan-pekan sekitarnya.
+
+    Toko besar selalu mempromosikan jauh lebih banyak produk daripada toko kecil. Bila jumlah promosi
+    suatu hari tinggi tetapi hampir sama di semua toko, kolomnya salah isi. Sejak 2014 itu hanya terjadi
+    sekali: 16 Agustus 2017, hari pertama yang harus diprediksi.
+    """
+    daily = pd.DataFrame(np.log1p(panel.promo)).groupby(panel.series["family"].to_numpy())
+    spread, total = daily.std().mean(), pd.Series(panel.promo.sum(axis=0))
+
+    def usual(values: pd.Series) -> pd.Series:
+        """Median hari yang sama di delapan pekan sebelumnya."""
+        return pd.concat([values.shift(7 * week) for week in range(1, 9)], axis=1).median(axis=1, skipna=False)
+
+    wrong = np.flatnonzero((spread < 0.5 * usual(spread)) & (total > usual(total)))
+    promo = panel.promo.copy()
+    for day in wrong:
+        nearby = [day + 7 * week for week in (-2, -1, 1, 2) if 0 <= day + 7 * week < promo.shape[1]]
+        promo[:, day] = np.median(panel.promo[:, nearby], axis=1)
+    return replace(panel, promo=promo)
+
+
+def clean_panel(panel: SalesPanel) -> SalesPanel:
+    """Semua pembersihan panel sebelum fitur dibuat."""
+    return repair_promotions(mark_closed_days(panel))

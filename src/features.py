@@ -8,15 +8,14 @@ memang sudah diketahui sebelumnya: kalender dan jadwal promosi.
 
 import warnings
 from dataclasses import dataclass
-from functools import cached_property
 
 import numpy as np
 import pandas as pd
 
 from src import config
 from src.calendar_features import build_local_holiday_matrix, build_national_calendar
+from src.calendar_ridge import LEVEL_HALF_LIFE, CalendarRidge
 from src.data import SalesPanel
-from src.extended_features import ExtendedFeatures
 
 MEAN_WINDOWS = (3, 7, 14, 28, 56, 112)
 WEEKDAY_WINDOWS = (4, 8)
@@ -108,15 +107,18 @@ class FeatureBuilder:
             "month_day": self.calendar["day_of_month"].to_numpy(),
         }
 
-    @cached_property
-    def extended_features(self) -> ExtendedFeatures:
-        return ExtendedFeatures(self)
+        self.calendar_ridge = CalendarRidge(self)
+        self._ridge_forecasts: dict[int, np.ndarray] = {}
 
-    def build(self, origin, horizon: int = config.HORIZON, extended: bool = False) -> pd.DataFrame:
-        """
-        Satu baris per toko x kategori x hari. Kolom sales NaN bila belum terjadi.
-        extended=True menambahkan fitur toko sejenis dan riwayat jauh (extended_features.py).
-        """
+    def ridge_forecast(self, start: int) -> np.ndarray:
+        """Tebakan garis lurus 16 hari mulai hari ke-`start` (deret x hari). Dihitung sekali per hari awal."""
+        if start not in self._ridge_forecasts:
+            forecast = self.calendar_ridge.forecast(start)[LEVEL_HALF_LIFE]
+            self._ridge_forecasts[start] = forecast.astype(np.float32)
+        return self._ridge_forecasts[start]
+
+    def build(self, origin, horizon: int = config.HORIZON) -> pd.DataFrame:
+        """Satu baris per toko x kategori x hari. Kolom sales NaN bila belum terjadi."""
         panel, start = self.panel, self.panel.position(origin)
         if not MIN_HISTORY_DAYS <= start <= panel.n_sales_days:
             raise ValueError(f"Origin {origin} di luar rentang yang punya cukup riwayat.")
@@ -128,10 +130,7 @@ class FeatureBuilder:
         frames = [
             self._day_features(history, per_series, start, step) for step in range(horizon)
         ]
-        table = pd.concat(frames, ignore_index=True)
-        if not extended:
-            return table
-        return pd.concat([table, self.extended_features.build(start, horizon)], axis=1)
+        return pd.concat(frames, ignore_index=True)
 
     def _series_features(self, history: np.ndarray, start: int, horizon: int) -> pd.DataFrame:
         """Fitur yang nilainya sama untuk seluruh 16 hari."""
@@ -175,6 +174,9 @@ class FeatureBuilder:
         panel, target = self.panel, start + step
         frame = per_series.copy()
         frame["horizon"] = step + 1
+        # Tebakan garis lurus dari penjualan sebelum origin, sebagai titik tolak bagi model lain.
+        frame["ridge_forecast"] = self.ridge_forecast(start)[:, step]
+        frame["ridge_vs_mean"] = frame["ridge_forecast"] - frame["sales_mean_28"]
 
         # Hari yang sama di minggu-minggu sebelum origin (Senin dibandingkan Senin).
         latest_same_weekday = start - 7 + step % 7
@@ -225,7 +227,7 @@ class FeatureBuilder:
         return frame.astype({column: np.float32 for column in wide})
 
     def build_training_set(self, origin, n_origins: int = TRAINING_ORIGINS,
-                           step: int = TRAINING_STEP, extended: bool = False) -> pd.DataFrame:
+                           step: int = TRAINING_STEP) -> pd.DataFrame:
         """
         Data latih untuk memprediksi mulai `origin`: tiru situasi prakiraan di banyak
         origin yang lebih lama. Origin yang kurang dari 16 hari sebelumnya ikut dipakai,
@@ -237,7 +239,7 @@ class FeatureBuilder:
         valid = [day for day in candidates if self.panel.position(day) >= MIN_HISTORY_DAYS]
         if not valid:
             raise ValueError(f"Tidak ada cukup riwayat sebelum {origin} untuk data latih.")
-        frames = (self.build(day, extended=extended) for day in valid)
+        frames = (self.build(day) for day in valid)
         rows = pd.concat([frame[frame["date"] < origin] for frame in frames], ignore_index=True)
         rows["weight"] = np.float32(0.5) ** ((origin - rows["origin"]).dt.days / WEIGHT_HALF_LIFE_DAYS)
         in_earthquake = rows["date"].between(config.EARTHQUAKE_START, config.EARTHQUAKE_END)

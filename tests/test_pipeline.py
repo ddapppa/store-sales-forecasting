@@ -6,18 +6,18 @@ import pytest
 
 from conftest import make_builder
 from src import config
-from src.data import not_sold_days, stable_start
+from src.data import SalesPanel, build_panel, mark_closed_days, not_sold_days, repair_promotions, stable_start
 from src.effects import add_effect_flags, estimate_effects
 from src.features import feature_columns
+from src.modeling import tabular_models
 from src.modeling.baselines import seasonal_naive
-from src.modeling.ensemble import (
-    COMPONENTS, combine, forecast_components, forecast_ensemble, predict_family_models, train_family_models,
-)
+from src.modeling.ensemble import COMPONENTS, combine, forecast_components, forecast_ensemble
 from src.modeling.evaluate import bias, rmsle, wape
-from src.modeling.recursive_model import (
-    DailyFeatures, forecast_recursive, predict_recursive, train_recursive, validate_recursive,
+from src.modeling.family_ridge import forecast_family_ridge, validate_family_ridge
+from src.modeling.neural_model import StoreDays, forecast_neural
+from src.modeling.tabular_models import (
+    TABULAR_MODELS, build_folds, cross_validate, predict, train_model, use_gpu,
 )
-from src.modeling.tabular_models import TABULAR_MODELS, build_folds, cross_validate, predict, train_model
 
 ORIGIN = pd.Timestamp(config.HOLDOUT_ORIGIN)
 
@@ -34,7 +34,7 @@ def altered_builder(tables):
 
 def test_features_ignore_everything_after_origin(builder, altered_builder):
     """Ubah semua angka mulai origin; fitur tidak boleh ikut berubah."""
-    original, altered = builder.build(ORIGIN, extended=True), altered_builder.build(ORIGIN, extended=True)
+    original, altered = builder.build(ORIGIN), altered_builder.build(ORIGIN)
     columns = feature_columns(original)
     # Toleransi hanya untuk pembulatan float32.
     pd.testing.assert_frame_equal(original[columns], altered[columns], rtol=0, atol=1e-5)
@@ -49,8 +49,8 @@ def test_training_targets_end_before_origin(builder):
 
 def test_training_set_ignores_everything_after_origin(builder, altered_builder):
     """Origin yang sangat baru ikut dilatih; penjualan sejak `origin` tetap tidak boleh bocor."""
-    original = builder.build_training_set(ORIGIN, n_origins=2, extended=True)
-    altered = altered_builder.build_training_set(ORIGIN, n_origins=2, extended=True)
+    original = builder.build_training_set(ORIGIN, n_origins=2)
+    altered = altered_builder.build_training_set(ORIGIN, n_origins=2)
     assert original["origin"].max() > ORIGIN - pd.Timedelta(days=config.HORIZON)
     pd.testing.assert_frame_equal(original, altered, rtol=0, atol=1e-5)
 
@@ -106,6 +106,34 @@ def test_not_sold_days_are_separated_from_low_demand():
     assert not not_sold_days(quiet).any()
 
 
+def test_closed_days_become_unrecorded(tables):
+    """Toko tutup dan kategori yang dilarang dijual = tidak tercatat; nol biasa tetap nol."""
+    sales = tables["train"].copy()
+    alcohol_ban = (sales["date"] == "2017-04-01") & (sales["family"] == "BEVERAGES")
+    store_closed = sales["date"].between("2016-08-15", "2016-08-20") & (sales["store_nbr"] == 1)
+    ordinary_zero = (sales["date"] == "2017-03-01") & (sales["store_nbr"] == 2) & (sales["family"] == "BOOKS")
+    sales.loc[alcohol_ban | store_closed | ordinary_zero, "sales"] = 0
+    before = build_panel(sales)
+    after = mark_closed_days(before)
+    newly_missing = np.isnan(after.sales) & ~np.isnan(before.sales)
+    assert newly_missing.sum() == alcohol_ban.sum() + store_closed.sum()
+    assert np.isnan(after.sales[:, after.position("2017-04-01")]).sum() == 2
+    assert (after.sales[:, after.position("2017-03-01")] == 0).sum() == 1
+    np.testing.assert_array_equal(before.sales[~newly_missing], after.sales[~newly_missing])
+
+
+def test_broken_promotion_day_is_replaced_by_its_neighbours():
+    """Toko besar selalu berpromosi lebih banyak; satu hari dengan jumlah tinggi yang seragam = salah isi."""
+    series = pd.MultiIndex.from_product([range(1, 11), ["BEVERAGES", "BOOKS"]], names=["store_nbr", "family"])
+    series = series.to_frame(index=False)
+    promo = np.tile(series["store_nbr"].to_numpy(float)[:, None], (1, 120))
+    broken = promo.copy()
+    broken[:, 100] = 12
+    days = pd.date_range("2017-01-01", periods=120)
+    repaired = repair_promotions(SalesPanel(series=series, dates=days, sales=promo, promo=broken))
+    np.testing.assert_array_equal(repaired.promo, promo)
+
+
 def test_stable_start_skips_unrecorded_period():
     days = pd.date_range("2015-01-01", periods=600)
     sales = pd.Series(np.where(np.arange(600) < 200, 1.0, 1000.0), index=days)
@@ -130,32 +158,54 @@ def test_every_tabular_model_validates_and_predicts(builder, name):
     assert np.isfinite(prediction).all() and (prediction >= 0).all()
 
 
-def test_family_models_predict_every_row(builder):
-    train, valid = build_folds(builder, [ORIGIN], n_origins=5)[ORIGIN]
-    models, curve = train_family_models(train, 5, valid)
-    prediction = predict_family_models(models, valid)
-    assert set(models) == {"BEVERAGES", "BOOKS"} and len(curve) == 5
-    assert curve[-1] == pytest.approx(rmsle(valid["sales"], prediction), abs=1e-3)
+def test_shared_mode_uses_the_gpu_only_for_the_neural_model(monkeypatch):
+    monkeypatch.setattr(tabular_models, "get_gpu_device_count", lambda: 1)
+    for device, expected in (("", (True, True)), ("shared", (False, True)), ("cpu", (False, False))):
+        monkeypatch.setenv("STORE_SALES_DEVICE", device)
+        use_gpu.cache_clear()
+        assert (use_gpu(), use_gpu(neural=True)) == expected
+    use_gpu.cache_clear()
 
 
-def test_recursive_model_ignores_future_sales(builder, altered_builder):
-    """Model berantai memakai tebakannya sendiri sebagai riwayat, bukan penjualan yang sebenarnya."""
-    forecasts = [forecast_recursive(source, ORIGIN, rounds=20) for source in (builder, altered_builder)]
+def test_family_ridge_ignores_future_sales(builder, altered_builder):
+    forecasts = [forecast_family_ridge(source, ORIGIN, half_life=10) for source in (builder, altered_builder)]
     np.testing.assert_array_equal(*forecasts)
 
 
-def test_recursive_forecast_follows_the_row_order_of_the_feature_table(builder):
-    frame = builder.build(ORIGIN).assign(prediction=forecast_recursive(builder, ORIGIN, rounds=20))
-    features = DailyFeatures(builder, ORIGIN)
-    matrix = predict_recursive(features, train_recursive(features, rounds=20))
-    for i, row in builder.panel.series.iterrows():
-        rows = frame[(frame["store_nbr"] == row["store_nbr"]) & (frame["family"] == row["family"])]
-        np.testing.assert_allclose(rows.sort_values("date")["prediction"], matrix[i])
+def test_family_ridge_learns_the_payday_uplift(builder):
+    """Data buatan naik 30% pada hari gajian; prakiraan 15 Agustus harus ikut naik."""
+    frame = builder.build(ORIGIN).assign(prediction=forecast_family_ridge(builder, ORIGIN, half_life=10))
+    daily = frame[frame["family"] == "BEVERAGES"].groupby("date")["prediction"].mean()
+    assert daily["2017-08-15"] / daily["2017-08-08"] == pytest.approx(1.3, abs=0.1)
+    assert daily["2017-08-08"] == pytest.approx(200, rel=0.05)
 
 
-def test_recursive_validation_scores_every_setting(builder):
-    table = validate_recursive(builder, ORIGIN, rounds=(5, 20))
-    assert list(table.index) == [5, 20] and np.isfinite(table).all(axis=None)
+def test_family_ridge_validation_scores_every_setting(builder):
+    table = validate_family_ridge(builder, ORIGIN, half_lives=(5, 10))
+    prediction = forecast_family_ridge(builder, ORIGIN, half_life=10)
+    assert list(table.index) == [5, 10]
+    assert table.loc[10].item() == pytest.approx(rmsle(builder.build(ORIGIN)["sales"], prediction))
+
+
+def test_neural_model_ignores_future_sales(builder, altered_builder):
+    forecasts = [forecast_neural(source, ORIGIN, seeds=(1,), steps=5) for source in (builder, altered_builder)]
+    np.testing.assert_array_equal(*forecasts)
+
+
+def test_neural_features_match_the_feature_table(builder):
+    """Kolom pertama = rata-rata 28 hari terakhir, dan urutannya bisa dikembalikan ke urutan tabel fitur."""
+    days = StoreDays(builder, ORIGIN)
+    level = days.future()[0][:, :, 0].numpy().reshape(config.HORIZON, days.n_stores, days.n_families)
+    frame = builder.build(ORIGIN)
+    np.testing.assert_allclose(level[:, days.store, days.family].ravel(), frame["sales_mean_28"], rtol=1e-4)
+
+
+def test_neural_model_learns_the_level_of_each_family(builder):
+    frame = builder.build(ORIGIN).assign(prediction=forecast_neural(builder, ORIGIN, seeds=(1,), steps=60))
+    assert np.isfinite(frame["prediction"]).all() and (frame["prediction"] >= 0).all()
+    average = frame.groupby("family")["prediction"].mean()
+    assert average["BEVERAGES"] == pytest.approx(210, rel=0.25)
+    assert average["BOOKS"] == pytest.approx(5.3, rel=0.4)
 
 
 def test_combined_model_averages_its_components(builder):

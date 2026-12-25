@@ -1,8 +1,11 @@
 """
-Validasi model dan uji fitur dari awal. GPU NVIDIA dipakai otomatis bila tersedia.
+Validasi model dan uji fitur dari awal. GPU NVIDIA dipakai otomatis bila tersedia
+(lihat use_gpu di src/modeling/tabular_models.py untuk membaginya dengan prosesor).
 
 Semuanya          : python scripts/run_experiments.py
 Satu bagian saja  : python scripts/run_experiments.py --only CatBoost
+
+Jaringan saraf dan model gabungan selalu dihitung ulang, karena bergantung pada model lain.
 """
 
 import argparse
@@ -12,9 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.modeling import experiments
-from src.modeling.tabular_models import TABULAR_MODELS, use_gpu
+from src.modeling.tabular_models import TABULAR_MODELS, describe_devices
 
-PARTS = (*TABULAR_MODELS, *experiments.EXTRA_MODELS, "ablation")
+PARTS = (*TABULAR_MODELS, experiments.FAMILY_RIDGE, "ablation")
 
 
 def main() -> None:
@@ -24,7 +27,7 @@ def main() -> None:
     parser.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     parts = parser.parse_args().only
 
-    print("Perangkat:", "GPU" if use_gpu() else "prosesor", flush=True)
+    print(describe_devices(), flush=True)
     builder, _ = experiments.load_builder()
     for name in parts:
         if name != "ablation":
@@ -33,9 +36,8 @@ def main() -> None:
     scores, settings = experiments.run_cross_validation(builder, force=True)
     print(scores.round(4).to_string(), settings, sep="\n", flush=True)
     if "ablation" in parts:
-        rounds = settings["XGBoost"]
-        print(experiments.run_ablation(builder, rounds, force=True).round(4).to_string())
-        print(experiments.run_holiday_ablation(builder, rounds, force=True).to_string())
+        print(experiments.run_ablation(builder, force=True).round(4).to_string())
+        print(experiments.run_holiday_ablation(builder, force=True).to_string())
 
 
 if __name__ == "__main__":

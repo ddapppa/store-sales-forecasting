@@ -1,3 +1,6 @@
 # Opsional, untuk komputer dengan GPU NVIDIA: pip install -r requirements-gpu.txt
-# LightGBM, XGBoost, dan CatBoost sudah memakai GPU tanpa berkas ini.
+# LightGBM, XGBoost, dan CatBoost sudah memakai GPU tanpa berkas ini. CuPy dipakai Ridge,
+# PyTorch versi CUDA (unduhan 2 GB) dipakai jaringan saraf.
+--extra-index-url https://download.pytorch.org/whl/cu130
 cupy-cuda12x[ctk]==14.3.0
+torch==2.14.1+cu130

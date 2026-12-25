@@ -1,11 +1,16 @@
 """Data buatan kecil dengan skema Kaggle, supaya tes jalan tanpa mengunduh data."""
 
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.data import build_panel
+from src.data import build_panel, clean_panel
 from src.features import FeatureBuilder
+
+# Di GPU, dua latihan yang sama bisa berbeda sedikit; di prosesor hasilnya selalu sama.
+os.environ["STORE_SALES_DEVICE"] = "cpu"
 
 
 @pytest.fixture(scope="session")
@@ -51,7 +56,7 @@ def tables() -> dict[str, pd.DataFrame]:
 
 def make_builder(tables: dict[str, pd.DataFrame]) -> FeatureBuilder:
     return FeatureBuilder(
-        panel=build_panel(tables["train"], tables["test"]), stores=tables["stores"],
+        panel=clean_panel(build_panel(tables["train"], tables["test"])), stores=tables["stores"],
         holidays=tables["holidays_events"], transactions=tables["transactions"], oil=tables["oil"],
     )
 

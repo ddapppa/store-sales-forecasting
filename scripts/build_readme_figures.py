@@ -53,9 +53,24 @@ def family_effects(top: int = 6) -> plt.Figure:
     return fig
 
 
-def forecast(holdout: pd.DataFrame, best: str) -> plt.Figure:
+def broken_promotions(tables: dict[str, pd.DataFrame]) -> plt.Figure:
+    promo = pd.concat([tables["train"], tables["test"]]).pivot_table(
+        index="date", columns="store_nbr", values="onpromotion", aggfunc="sum")
+    broken = promo.loc["2017-08-16"]
+    usual = promo.loc[[broken.name - pd.Timedelta(weeks=week) for week in range(1, 5)]].median().sort_values()
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    for values, color, label in ((usual, BLUE, "Usual Wednesday"), (broken[usual.index], ORANGE, "16 August 2017")):
+        ax.plot(range(len(values)), values, "o", ms=7, color=color, mec="white", mew=1, label=label)
+    ax.set(title="On 16 August, small stores appear to promote more than large ones",
+           xlabel="Each dot is one store, sorted by its usual number of promoted products",
+           ylabel="Promoted products", ylim=(0, None), xticks=[])
+    ax.legend(ncols=2, loc="upper center", bbox_to_anchor=(0.5, -0.12))
+    return fig
+
+
+def forecast(holdout: pd.DataFrame, best: str, train: pd.DataFrame) -> plt.Figure:
     daily = holdout.groupby("date")[["sales", "Minggu lalu", best]].sum()
-    total = load_raw_tables()["train"].groupby("date")["sales"].sum()
+    total = train.groupby("date")["sales"].sum()
     fig, ax = plt.subplots(figsize=(11, 4))
     shown = total[total.index >= daily.index[0] - pd.Timedelta(days=42)]
     ax.plot(shown.index, shown, color=INK, label="Actual")
@@ -72,10 +87,11 @@ def forecast(holdout: pd.DataFrame, best: str) -> plt.Figure:
 def main() -> None:
     plots.set_style()
     best = select_model(pd.read_csv(CV_PATH, index_col="model"))
-    holdout = pd.read_parquet(HOLDOUT_PATH)
+    holdout, tables = pd.read_parquet(HOLDOUT_PATH), load_raw_tables()
     for name, figure in {
         "readme_payday": payday_curve(), "readme_families": family_effects(),
-        "readme_forecast": forecast(holdout, best),
+        "readme_forecast": forecast(holdout, best, tables["train"]),
+        "readme_promotions": broken_promotions(tables),
     }.items():
         plots.save(figure, name)
         print(f"reports/figures/{name}.png")

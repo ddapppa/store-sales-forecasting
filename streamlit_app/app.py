@@ -18,7 +18,7 @@ ACTUAL = "#7b838f"  # terbaca di mode terang maupun gelap
 ALL = "Semua"
 NAIVE = "Minggu lalu"
 MODELS = ("Prophet", "Ridge", "LightGBM", "XGBoost", "CatBoost",
-          "XGBoost per kategori", "LightGBM berantai", "Model gabungan")
+          "Ridge per kategori", "Jaringan saraf", "Model gabungan")
 SELECTABLE = MODELS[1:]
 
 
@@ -177,8 +177,9 @@ def models_tab(data: dict[str, pd.DataFrame], best: str) -> None:
         width="stretch",
     )
     st.caption(f"{best} dipilih dari hasil validasi, bukan dari data uji. Model gabungan adalah rata-rata "
-               "tiga model: LightGBM untuk semua kategori, XGBoost khusus per kategori, dan LightGBM "
-               "berantai yang menebak sehari demi sehari.")
+               "LightGBM, yang menebak tiap toko dan kategori sendiri-sendiri, dan jaringan saraf kecil, yang "
+               "menebak 33 kategori satu toko sekaligus. Ridge per kategori adalah model garis lurus yang "
+               "tebakannya juga dipakai sebagai fitur oleh model lain.")
 
 
 def main() -> None:

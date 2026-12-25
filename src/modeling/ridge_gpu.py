@@ -2,7 +2,8 @@
 Regresi Ridge yang dihitung di GPU lewat CuPy, atau di prosesor lewat NumPy.
 
 Rumusnya sama dengan sklearn.linear_model.Ridge. Data diringkas per potongan menjadi
-matriks kecil (fitur x fitur), sehingga memori GPU yang dipakai tetap sedikit.
+matriks kecil (fitur x fitur), sehingga memori GPU yang dipakai tetap sedikit dan nilai
+alpha lain bisa dicoba tanpa membaca ulang datanya.
 """
 
 import numpy as np
@@ -14,7 +15,7 @@ try:
 except ImportError:  # CuPy opsional, lihat requirements-gpu.txt
     cupy = None
 
-CHUNK_ROWS = 200_000
+CHUNK_ROWS = 50_000
 
 
 class ChunkedRidge(RegressorMixin, BaseEstimator):
@@ -48,11 +49,16 @@ class ChunkedRidge(RegressorMixin, BaseEstimator):
         x_mean, y_mean = x_sum / total, float(y @ weight / total)
         gram -= total * xp.outer(x_mean, x_mean)
         cross -= total * x_mean * y_mean
-        gram[xp.arange(n_features), xp.arange(n_features)] += self.alpha
-        coefficients = xp.linalg.solve(gram, cross)
-        intercept = y_mean - float(x_mean @ coefficients)
-        self.coef_ = coefficients if xp is np else cupy.asnumpy(coefficients)
-        self.intercept_ = intercept
+        self.summary_ = [part if xp is np else cupy.asnumpy(part) for part in (gram, cross, x_mean)]
+        self.y_mean_ = y_mean
+        return self.refit(self.alpha)
+
+    def refit(self, alpha: float):
+        """Hitung ulang koefisien untuk alpha lain dari ringkasan data yang sudah ada."""
+        gram, cross, x_mean = self.summary_
+        self.alpha = alpha
+        self.coef_ = np.linalg.solve(gram + alpha * np.eye(len(gram)), cross)
+        self.intercept_ = self.y_mean_ - float(x_mean @ self.coef_)
         return self
 
     def predict(self, x):

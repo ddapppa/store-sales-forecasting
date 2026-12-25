@@ -5,6 +5,7 @@ lightgbm==4.6.0
 xgboost==3.2.0
 catboost==1.2.10
 prophet==1.6.0
+torch==2.14.1
 statsmodels==0.15.0
 shap==0.51.0
 matplotlib==3.11.2

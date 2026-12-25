@@ -1,8 +1,8 @@
 {
-  "Ridge": 1000.0,
-  "LightGBM": 600,
-  "XGBoost": 531,
+  "Ridge": 10000.0,
+  "LightGBM": 135,
+  "XGBoost": 143,
   "CatBoost": 1000,
-  "XGBoost per kategori": 122,
-  "LightGBM berantai": 800
+  "Ridge per kategori": 10,
+  "Jaringan saraf": 4200
 }

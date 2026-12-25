@@ -105,6 +105,19 @@ def recording_change(train: pd.DataFrame, families: list[str]) -> plt.Figure:
     return fig
 
 
+def broken_promotions(usual: pd.Series, broken: pd.Series, broken_label: str) -> plt.Figure:
+    """Jumlah produk berpromosi tiap toko: pada hari biasa dan pada hari yang jadwalnya salah isi."""
+    usual = usual.sort_values()
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    for values, color, label in ((usual, BLUE, "Rabu biasa"), (broken[usual.index], ORANGE, broken_label)):
+        ax.plot(range(len(values)), values, "o", ms=7, color=color, mec="white", mew=1, label=label)
+    ax.set(title="Pada 16 Agustus, toko kecil malah tercatat paling banyak berpromosi",
+           xlabel="Tiap titik = satu toko, urut dari yang biasanya paling sedikit berpromosi",
+           ylabel="Produk yang dipromosikan", ylim=(0, None), xticks=[])
+    ax.legend(ncols=2, loc="upper center", bbox_to_anchor=(0.5, -0.12))
+    return fig
+
+
 def payday_curve(curve: pd.DataFrame) -> plt.Figure:
     fig, ax = plt.subplots(figsize=(9, 3.8))
     ax.fill_between(curve.index, curve["ci_low"], curve["ci_high"], color=BLUE, alpha=0.12, lw=0)
