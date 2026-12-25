@@ -77,7 +77,8 @@ Cleaning: closed stores, products not on sale, corrupted promotion plan
 (+ calendar and promotion plan, which are known in advance)
         │
         ▼
-5 models, 1 combined model and 2 baselines on 4 validation windows of 16 days (28 May - 30 Jul 2017)
+5 models, 1 combined model and 2 baselines
+on 4 validation windows of 16 days (28 May - 30 Jul 2017)
         │
         ▼
 Combined model selected ─► final test on 31 Jul - 15 Aug 2017
@@ -169,7 +170,7 @@ The app runs locally only, because its data is built from the Kaggle files, whic
 ## 8. Project Structure
 
 ```
-├── notebooks/            # 00 problem definition → 01 EDA → 02 effects → 03 baseline → 04 modeling → 05 evaluation
+├── notebooks/            # 00 problem, 01 EDA, 02 effects, 03 baseline, 04 modeling, 05 evaluation
 ├── src/                  # Reusable code called by the notebooks and the app
 │   ├── data.py               # Loading, sales panel, recording checks, repairs
 │   ├── calendar_features.py  # Holidays (including transferred ones) and paydays
@@ -177,9 +178,9 @@ The app runs locally only, because its data is built from the Kaggle files, whic
 │   ├── calendar_ridge.py     # Simple linear forecast, used as a feature and as a model
 │   ├── effects.py            # Payday and holiday effect estimates
 │   ├── plots.py
-│   └── modeling/             # Baselines, five models, neural network, combined model, metrics, experiments
+│   └── modeling/             # Baselines, models, neural network, blend, metrics
 ├── streamlit_app/        # Interactive demo
-├── scripts/              # Rerun experiments, build demo data, README figures and a Kaggle submission file
+├── scripts/              # Rerun experiments, build demo data, figures and a submission file
 ├── tests/                # Leakage, calendar, metric and model tests on synthetic data
 ├── reports/              # Figures and result tables
 ├── docs/                 # Project story (Indonesian)
