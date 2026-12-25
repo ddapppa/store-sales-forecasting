@@ -8,6 +8,7 @@
 ![LightGBM](https://img.shields.io/badge/LightGBM-4.6-2E7D32)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.14-EE4C2C?logo=pytorch&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-demo-FF4B4B?logo=streamlit&logoColor=white)
+[![tests](https://github.com/ddapppa/store-sales-forecasting/actions/workflows/tests.yml/badge.svg)](https://github.com/ddapppa/store-sales-forecasting/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-Daffa%20Nayottama-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/daffanayottama/)
 
@@ -184,7 +185,8 @@ The app runs locally only, because its data is built from the Kaggle files, whic
 ├── tests/                # Leakage, calendar, metric and model tests on synthetic data
 ├── reports/              # Figures and result tables
 ├── docs/                 # Project story (Indonesian)
-└── data/                 # Kaggle files go into data/raw/ (not versioned)
+├── data/                 # Kaggle files go into data/raw/ (not versioned)
+└── .github/workflows/    # Runs the tests on every push
 ```
 
 ## 9. How to Run
@@ -208,13 +210,13 @@ python scripts/build_app_data.py
 streamlit run streamlit_app/app.py
 ```
 
-Run the tests with `pytest`. They use small synthetic data, so no download is needed.
+Run the tests with `pytest`. They use small synthetic data, so no download is needed, and GitHub Actions runs them on every push.
 
 To rerun every experiment: `python scripts/run_experiments.py`. Ridge, LightGBM, XGBoost, CatBoost and the neural network use an NVIDIA GPU automatically when one is available and fall back to the CPU otherwise (Prophet is CPU only). Set `STORE_SALES_DEVICE=cpu` to force the CPU, or `STORE_SALES_DEVICE=shared` to train only the light neural network on the GPU and everything else on the CPU. In an early comparison on an RTX 3060, CatBoost training dropped from about 300 to 29 seconds per validation window.
 
 ## 10. Tech Stack
 
-Python · pandas · statsmodels · Prophet · scikit-learn · LightGBM · XGBoost · CatBoost · PyTorch · CuPy · SHAP values · Streamlit · Plotly · pytest
+Python · pandas · statsmodels · Prophet · scikit-learn · LightGBM · XGBoost · CatBoost · PyTorch · CuPy · SHAP values · Streamlit · Plotly · pytest · GitHub Actions
 
 ## 11. Further Reading (Indonesian)
 
