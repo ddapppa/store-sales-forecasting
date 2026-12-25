@@ -170,7 +170,7 @@ The app runs locally only, because its data is built from the Kaggle files, whic
 ## 8. Project Structure
 
 ```
-├── notebooks/            # 00 problem, 01 EDA, 02 effects, 03 baseline, 04 modeling, 05 evaluation
+├── notebooks/            # 01 EDA, 02 effects, 03 baseline, 04 modeling, 05 evaluation
 ├── src/                  # Reusable code called by the notebooks and the app
 │   ├── data.py               # Loading, sales panel, recording checks, repairs
 │   ├── calendar_features.py  # Holidays (including transferred ones) and paydays
